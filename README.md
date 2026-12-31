@@ -191,7 +191,8 @@ The app itself is open-core:
 - **Business:** 2 tenants (with tenant add-ons available), unlimited users, and
   Users & Access backup & restore (users, group memberships, app assignments).
 - **MSP:** everything in Business plus client orgs, org-scoped users, and renewal
-  tracking. Tenant add-ons whenever you need them.
+  tracking. New MSP subscriptions include 5 tenants, with add-ons available.
+  Existing subscriptions keep their original terms.
 
 Flat, published pricing at https://idpvault.com.
 
