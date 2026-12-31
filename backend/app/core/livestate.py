@@ -21,7 +21,7 @@ _REFRESH_DEBOUNCE_S = 60
 # "Off" means do not poll on a schedule - it does not mean re-fetch the whole
 # tenant every time somebody navigates back to the Overview.
 _LIVE_CACHE_FALLBACK_TTL_S = 120
-_live_cache: dict[int, tuple[float, dict]] = {}
+_live_cache: dict[int, tuple[float, dict, dict]] = {}
 
 
 def _live_ttl_s() -> int:
@@ -33,7 +33,7 @@ def _live_ttl_s() -> int:
     return m * 60 if m > 0 else _LIVE_CACHE_FALLBACK_TTL_S
 
 
-def get_live_export(tenant_id: int, force: bool = False) -> dict:
+def get_live_export(tenant_id: int, force: bool = False, *, for_diff: bool = False) -> dict:
     """Current provider config for Explorer's "Current (live)" view. Cached in
     memory for the configured interval so navigating away and back does not
     re-query the provider; plaintext config never touches the database."""
@@ -43,7 +43,7 @@ def get_live_export(tenant_id: int, force: bool = False) -> dict:
     from app.providers import get_adapter
     hit = _live_cache.get(tenant_id)
     if hit and not force and _t.monotonic() - hit[0] < _live_ttl_s():
-        return hit[1]
+        return {**hit[1], "_unavailable": hit[2]} if for_diff else hit[1]
     with SessionLocal() as db:
         t = db.get(Tenant, tenant_id)
         if t is None:
@@ -53,8 +53,8 @@ def get_live_export(tenant_id: int, force: bool = False) -> dict:
         adapter = get_adapter(t.provider, t.base_url, creds)
     from app.providers.base import split_unavailable
     export, _unavail = split_unavailable(adapter.export())
-    _live_cache[tenant_id] = (_t.monotonic(), export)
-    return export
+    _live_cache[tenant_id] = (_t.monotonic(), export, _unavail)
+    return {**export, "_unavailable": _unavail} if for_diff else export
 
 
 def _ttl_minutes() -> int:
@@ -76,13 +76,27 @@ def _snap_dt(ts: str) -> datetime | None:
         return None
 
 
+def summary_current(slug, summary):
+    from app.core import storage
+    if not summary or summary.get("coverage_version") != 3:
+        return False
+    latest = summary.get("latest_snapshot")
+    if not latest:
+        return not storage.list_snapshots(slug)
+    try:
+        return (storage.list_snapshots(slug)[-1:] == [latest] and
+                summary.get("coverage_stamp") == storage.coverage_stamp(slug, latest))
+    except storage.CoverageError:
+        return False
+
+
 def poll_tenant(tenant_id: int, force: bool = False) -> dict | None:
     """Refresh one tenant's live-state summary. Returns the summary, or the
     cached one when fresh enough / debounced. None if the tenant is gone or
     not entitled."""
     from app.core import crypto, storage
     from app.core import license as lic
-    from app.core.diff import diff_exports
+    from app.core.diff import comparison_exclusions, diff_exports
     from app.models.db import SessionLocal, Tenant, TenantState
     from app.providers import get_adapter
 
@@ -95,7 +109,7 @@ def poll_tenant(tenant_id: int, force: bool = False) -> dict | None:
         if t is None:
             return None
         st = db.get(TenantState, tenant_id)
-        if st is not None and st.checked_at is not None:
+        if st is not None and st.checked_at is not None and summary_current(t.slug, st.summary):
             age = (now - st.checked_at).total_seconds()
             if not force and ttl_s and age < ttl_s:
                 return st.summary            # fresh enough, no provider hit
@@ -114,13 +128,19 @@ def poll_tenant(tenant_id: int, force: bool = False) -> dict | None:
     if latest and not force:
         dt = _snap_dt(latest)
         if dt is not None and (now - dt).total_seconds() < max(ttl_s, _REFRESH_DEBOUNCE_S):
-            m = storage.read_manifest(slug, latest) or {}
+            m = storage.read_manifest(slug, latest)
+            if not isinstance(m, dict):
+                m = {}
             summary = {"source": "snapshot", "latest_snapshot": latest,
                        "counts": m.get("counts") or {}, "categories": {},
                        # Carry the snapshot's refused types forward: a summary
                        # derived from a partial snapshot is itself partial.
                        "unavailable": m.get("unavailable") or {},
                        "drift": {"added": 0, "removed": 0, "changed": 0}}
+            try:
+                storage.read_for_diff(slug, latest, key)
+            except (storage.CoverageError, FileNotFoundError):
+                summary.update(coverage_unknown=True, drift=None, unavailable={}, counts={})
             summary["identity"] = _identity_section(
                 slug, provider, base_url, creds, key, identity_on, prev_identity, force)
             _store(tenant_id, now, summary)
@@ -135,14 +155,21 @@ def poll_tenant(tenant_id: int, force: bool = False) -> dict | None:
     # cost two full provider exports: one here for the drift summary and
     # another seconds later for the category rail.
     import time as _t
-    _live_cache[tenant_id] = (_t.monotonic(), live)
+    _live_cache[tenant_id] = (_t.monotonic(), live, unavailable)
     counts = {k: len(v) for k, v in live.items()}
     summary = {"source": "live", "latest_snapshot": latest,
                "counts": counts, "unavailable": unavailable, "categories": {},
                "drift": {"added": 0, "removed": 0, "changed": 0} if latest else None}
     if latest:
-        base = storage.read_snapshot(slug, latest, key)
-        d = diff_exports(base, live)
+        try:
+            base = storage.read_for_diff(slug, latest, key)
+        except storage.CoverageError:
+            summary.update(coverage_unknown=True, drift=None, categories={})
+            base = None
+    if latest and base is not None:
+        current = {**live, "_unavailable": unavailable}
+        summary["comparison_excluded"] = sorted(comparison_exclusions(base, current))
+        d = diff_exports(base, current)
         summary["categories"] = {
             rt: {"added": len(x["added"]), "removed": len(x["removed"]),
                  "changed": len(x["changed"])}
@@ -273,6 +300,10 @@ def note_backup(tenant_id: int, manifest: dict) -> None:
     summary = {"source": "snapshot", "latest_snapshot": manifest.get("timestamp"),
                "counts": manifest.get("counts") or {}, "categories": {},
                "drift": {"added": 0, "removed": 0, "changed": 0}}
+    if isinstance(manifest.get("unavailable"), dict):
+        summary["unavailable"] = manifest["unavailable"]
+    else:
+        summary.update(coverage_unknown=True, drift=None)
     from app.models.db import SessionLocal, TenantState
     with SessionLocal() as db:      # carry the identity section over unchanged
         st = db.get(TenantState, tenant_id)
@@ -282,8 +313,21 @@ def note_backup(tenant_id: int, manifest: dict) -> None:
 
 
 def _store(tenant_id: int, checked_at: datetime, summary: dict) -> None:
-    from app.models.db import SessionLocal, TenantState
+    from app.core import storage
+    summary["coverage_version"] = 3
+    if summary.get("unavailable") or summary.get("comparison_excluded"):
+        summary["comparison_excluded"] = sorted(set(summary.get("comparison_excluded") or [])
+                                                | set(summary.get("unavailable") or {}))
+        summary["partial_drift"] = summary.get("drift")
+        summary["drift"] = None
+    from app.models.db import SessionLocal, TenantState, Tenant
     with SessionLocal() as db:
+        if summary.get("latest_snapshot"):
+            try:
+                summary["coverage_stamp"] = storage.coverage_stamp(
+                    db.get(Tenant, tenant_id).slug, summary["latest_snapshot"])
+            except storage.CoverageError:
+                summary.update(coverage_unknown=True, drift=None)
         st = db.get(TenantState, tenant_id)
         if st is None:
             st = TenantState(tenant_id=tenant_id)

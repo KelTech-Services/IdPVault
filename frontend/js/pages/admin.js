@@ -68,11 +68,11 @@ function userModal(id){
   umRoleChange(u.org_id);
   document.getElementById('um_err').textContent = u.sso_user
     ? 'This account was created by your identity provider. Names and email are refreshed from it at every sign-in.' : '';
-  document.getElementById('usermodal').classList.remove('hidden');
+  showDialog('usermodal');
   document.getElementById('um_first').focus();
 }
 function closeUserModal(){
-  document.getElementById('usermodal').classList.add('hidden');
+  hideDialog('usermodal');
   _umId = null;
 }
 function umRoleChange(preselect){
@@ -333,7 +333,12 @@ function renderAlertEvents(enabledEmail, enabledWebhook){
 /* ---------- license ---------- */
 async function loadLicense(){
   const box = document.getElementById('lic_status'); if(!box) return;
-  try { _license = await api('/license'); } catch(e){ box.textContent = 'Failed to load license: ' + e.message; return; }
+  try { _license = await api('/license'); } catch(e){
+    _license=null;
+    document.getElementById('lic_clear')?.classList.add('hidden');
+    box.textContent = 'Failed to load license: ' + e.message;
+    return false;
+  }
   const l = _license;
   const inst = document.getElementById('lic_instance'); if(inst) inst.textContent = l.instance_id || '-';
   const clr = document.getElementById('lic_clear');
@@ -350,7 +355,7 @@ async function loadLicense(){
   const grace = l.status==='grace'
     ? ` <span class="st-failed">- EXPIRED: in the ${l.grace_days}-day grace window, ${l.days_left} day(s) before paid features pause. Renew now.</span>` : '';
   const kindLine = l.kind==='activation'
-    ? `Activated${l.license_key ? ' (' + esc(l.license_key) + ')' : ''} - renews automatically via license.keltech.ai. Only the license key and this install id are ever sent.`
+    ? `Activated${l.license_key ? ' (' + esc(l.license_key) + ')' : ''} - checks for renewals daily. The license server receives the key, installation ID and app version, not tenant data.`
     : (l.kind==='offline'
       ? `Offline license file${l.license_key ? ' (' + esc(l.license_key) + ')' : ''} - never phones home. Renew and download a fresh file from the customer portal before expiry.`
       : `License key verified offline.`);
@@ -372,7 +377,8 @@ async function installLicense(){
   const key = v('lic_key');
   if(!key) return toast('Paste a license key first', true);
   try {
-    await api('/license', {method:'PUT', body: JSON.stringify({token:key})});
+    const installed = await api('/license', {method:'PUT', body: JSON.stringify({token:key})});
+    if (installed?.valid !== true) throw new Error('License could not be verified. Check the key and try again.');
     document.getElementById('lic_key').value = '';
     toast('License installed - paid features unlocked.');
     // Re-fetch the session so new license features (identity/msp) apply without a page refresh.
@@ -384,13 +390,25 @@ async function installLicense(){
 async function clearLicense(){
   const act = _license && _license.kind === 'activation';
   const msg = act
-    ? 'Deactivate this license? It is released on the license server and becomes immediately usable on another install. This instance reverts to the free Community tier (1 tenant, no Users & Access backup). Nothing is deleted - paid actions pause until a license is installed again.'
+    ? 'Deactivate this license? This contacts the license server. If a release is not confirmed, this install keeps its license so you can retry. This instance reverts to the free Community tier (1 tenant, no Users & Access backup). Nothing is deleted - paid actions pause until a license is installed again.'
     : 'Remove the installed license? The instance reverts to the free Community tier (1 tenant, no Users & Access backup). Nothing is deleted - paid actions pause until a license is installed again.';
   if(!confirm(msg)) return;
   try {
     await api('/license', {method:'DELETE'});
-    toast('License removed - running in Community tier.');
-    _license = null; loadLicense(); loadTenants();
+    _license = null;
+    try {
+      me = await api('/auth/me');
+      await loadTenants(true);
+      renderNav(); renderTenantSelector();
+      if(await loadLicense()===false) {
+        toast('License removed. Reload to check current license status.',true);
+        return;
+      }
+      toast('License removed - running in Community tier.');
+    } catch {
+      // Do not retain a paid session view after a confirmed downgrade.
+      location.reload();
+    }
   } catch(e){ toast('Remove failed: ' + e.message, true); }
 }
 
@@ -412,14 +430,17 @@ const DOC_TOPICS = [
   {key:'deployment',      title:'Deployment & proxy'},
 ];
 let _docKey = null;
-function loadDocs(){
+function loadDocs(saved){
   // Topics may carry a `feature` key (e.g. 'msp'): those pages only appear when
   // the installed license includes that feature. Untagged topics show for everyone.
   const feats = (me && me.features) || (_license && _license.features) || [];
   const topics = DOC_TOPICS.filter(t=>!t.feature || feats.includes(t.feature));
   const tn = document.getElementById('doctopics');
   tn.innerHTML = topics.map(t=>`<button data-doc="${t.key}" onclick="openDoc('${t.key}')">${t.title}</button>`).join('');
-  openDoc(_docKey || 'getting-started');
+  const requested=saved || _docKey;
+  const topic=topics.find(t=>t.key===requested);
+  if(requested && !topic) toast('That guide is no longer available.',true);
+  return openDoc(topic?.key || 'getting-started');
 }
 async function openDoc(key){
   _docKey = key;
@@ -429,8 +450,9 @@ async function openDoc(key){
   try {
     const r = await fetch(`/docs/${key}.html`);
     if(!r.ok) throw new Error('HTTP '+r.status);
-    body.innerHTML = await r.text();
-  } catch(e){ body.innerHTML = `<span class="muted">Failed to load doc: ${esc(String(e.message||e))}</span>`; }
+    const html=await r.text();
+    if(_docKey===key) body.innerHTML=html;
+  } catch(e){ if(_docKey!==key) return; body.innerHTML = `<span class="muted">Failed to load doc: ${esc(String(e.message||e))}</span>`; }
 }
 
 async function loadSettings(){
@@ -463,6 +485,8 @@ async function loadSettings(){
     document.getElementById('s_statemin').value = (s.state_poll_minutes!=null? s.state_poll_minutes : '');
     document.getElementById('s_userscache').value = (s.state_users_cache_minutes!=null? s.state_users_cache_minutes : '');
     document.getElementById('s_pub').value = s.public_url || '';
+    document.getElementById('s_trusted').value = s.trusted_proxies || '';
+    document.getElementById('s_trusted').disabled = false;
     document.getElementById('s_enforce').value = s.enforce_host ? 'true' : 'false';
     document.getElementById('s_reqnote').value = s.require_restore_note ? 'true' : 'false';
     // Header chips - the point of collapsing is being able to tell what is
@@ -494,7 +518,8 @@ async function saveSettings(){
     stale_backup_hours: parseInt(v('s_stale')||'0') || null,
     state_poll_minutes: v('s_statemin')==='' ? null : parseInt(v('s_statemin')),
     state_users_cache_minutes: v('s_userscache')==='' ? null : parseInt(v('s_userscache')),
-    public_url: v('s_pub') || null,
+    trusted_proxies: document.getElementById('s_trusted').disabled ? undefined : v('s_trusted').trim(),
+    public_url: v('s_pub') || '',
     enforce_host: v('s_enforce')==='true'
   };
   if(v('s_pass')) body.smtp.password = v('s_pass');
@@ -546,18 +571,24 @@ async function loadAudit(){
     tb.innerHTML = d.entries.map(a=>`<tr>
       <td class="muted">${fmtLocal(a.at)}</td>
       <td>${esc(a.actor)}</td><td>${esc(a.action)}</td>
-      <td class="muted" style="font-size:.78rem">${esc(JSON.stringify(a.detail))}</td></tr>`).join('');
+      <td class="muted" style="font-size:.78rem;overflow-wrap:anywhere">${esc(JSON.stringify(a.detail))}</td></tr>`).join('');
   } catch(e){ tb.innerHTML=`<tr><td colspan="4" class="muted">${esc(e.message)}</td></tr>`; }
 }
 
 
 
 /* ---------- single sign-on (Business + MSP) ---------- */
+let ssoReadVersion=0;
 async function loadSso(){
+  const requestId=++ssoReadVersion;
+  const callback=document.getElementById('so_redirect');
+  if(callback)callback.value='';
+
   const panel = document.getElementById('ssopanel');
   if(!panel) return;
   try{
     const c = await api('/sso');
+      if(requestId!==ssoReadVersion)return;
     // Not licensed = the whole panel is hidden rather than shown as a
     // teaser that 402s on save. (Standing rule: never a 402 out of a form.)
     if(!c.licensed){ panel.classList.add('hidden'); return; }
@@ -588,11 +619,12 @@ async function loadSso(){
       : (c.configured ? 'Configured. Effective mode: ' + c.effective_mode : 'Not configured yet.');
     try{
       const r = await api('/auth/sso/redirect-uri');
+      if(requestId!==ssoReadVersion)return;
       document.getElementById('so_redirect').value = r.redirect_uri || '';
       document.getElementById('so_samlsp').value =
         (r.redirect_uri || '').replace('/auth/sso/callback', '/auth/saml/metadata');
-    }catch{}
-  }catch{ panel.classList.add('hidden'); }
+    }catch{ if(requestId!==ssoReadVersion)return; }
+  }catch{ if(requestId!==ssoReadVersion)return;  panel.classList.add('hidden'); }
 }
 
 async function saveSso(){
@@ -626,17 +658,48 @@ async function testSso(){
 
 
 /* ---------- SCIM provisioning + push groups ---------- */
+let scimRead=0, groupRead=0, scimAvailable=false;
 async function loadScim(){
+  const rev=++scimRead;
+  scimAvailable=false; ++groupRead;
+  document.getElementById('pg_table')?.replaceChildren();
+  const toggle=document.getElementById('sc_toggle'),token=document.querySelector('button[onclick="scimToken()"]');
+  const clear=message=>{
+    document.getElementById('sc_base').value='';
+    document.getElementById('sc_status').value=message;
+    toggle.disabled=true; toggle.dataset.on=''; toggle.textContent='SCIM unavailable';
+    if(token)token.disabled=true;
+    if(message!=='Checking…'){
+      document.getElementById('sc_tokwrap').classList.add('hidden');
+      document.getElementById('sc_token').value='';
+    }
+  };
+  clear('Checking…');
   try{
     const c = await api('/scim');
-    if(!c.licensed) return;
+    if(rev!==scimRead)return;
+    if(!c.licensed){clear('Not licensed');return;}
+    scimAvailable=true;
+    toggle.disabled=false;
+    if(token) token.disabled=false;
+    if(document.getElementById('sc_err').dataset.readFailed){
+      document.getElementById('sc_err').textContent='';
+      delete document.getElementById('sc_err').dataset.readFailed;
+    }
     document.getElementById('sc_base').value = c.base_url || '';
     document.getElementById('sc_status').value = c.enabled
       ? 'Enabled' : (c.has_token ? 'Token generated, not enabled' : 'Not set up');
     document.getElementById('sc_toggle').textContent =
       c.enabled ? 'Disable SCIM' : 'Enable SCIM';
     document.getElementById('sc_toggle').dataset.on = c.enabled ? '1' : '';
-  }catch{}
+  }catch(e){
+    if(rev!==scimRead)return;
+    clear('Unavailable');
+    const box=document.getElementById('sc_err');
+    box.dataset.readFailed='1'; box.setAttribute('role','alert');
+    box.textContent='Cannot read provisioning settings. Check access and reopen Settings.';
+    return;
+  }
   loadPushGroups();
 }
 
@@ -664,10 +727,13 @@ async function scimToggle(){
 }
 
 async function loadPushGroups(){
+  if(!scimAvailable)return;
+  const revision=++groupRead;
   const host = document.getElementById('pg_table');
   if(!host) return;
   try{
     const gs = await api('/push-groups');
+    if(revision!==groupRead || !scimAvailable)return;
     if(!gs.length){
       host.innerHTML = '<p class="muted" style="font-size:.85rem">No groups pushed yet. Add groups to your IdP\'s SCIM provider scope and they appear here.</p>';
       return;
@@ -676,10 +742,10 @@ async function loadPushGroups(){
     host.innerHTML = '<table class="utable"><tr><th>Group</th><th>Members</th><th>Grants role</th></tr>' +
       gs.map(g => `<tr><td>${esc(g.display_name)} <span class="tag" style="background:var(--tag-blue-bg);color:var(--accent)">SCIM</span></td>` +
         `<td>${g.members}</td><td>` +
-        `<select onchange="setGroupRole(${g.id}, this.value)">` +
+        `<select aria-label="Mapped role for ${esc(g.display_name || g.name || String(g.id))}" onchange="setGroupRole(${g.id}, this.value)">` +
         roles.map(r => `<option value="${r}"${(g.scim_role||'')===r?' selected':''}>${r || 'no mapping'}</option>`).join('') +
         '</select></td></tr>').join('') + '</table>';
-  }catch{ host.innerHTML = '<p class="muted" style="font-size:.85rem">Could not load push groups.</p>'; }
+  }catch{ if(revision!==groupRead || !scimAvailable)return; host.innerHTML = '<p class="muted" style="font-size:.85rem">Could not load push groups.</p>'; }
 }
 
 async function setGroupRole(id, role){
@@ -705,7 +771,9 @@ function ssoProtoSwitch(){
 function toggleSec(id, h){
   const b = document.getElementById(id);
   b.classList.toggle('hidden');
-  h.classList.toggle('open', !b.classList.contains('hidden'));
+  const expanded = !b.classList.contains('hidden');
+  h.setAttribute('aria-expanded', String(expanded));
+  h.closest('h2').classList.toggle('open', expanded);
 }
 
 function setSecCount(id, text){

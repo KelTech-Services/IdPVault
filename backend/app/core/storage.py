@@ -106,6 +106,64 @@ def read_snapshot(tenant_slug: str, ts: str, data_key: bytes) -> dict:
         return json.loads(crypto.decrypt(f.read(), data_key))
 
 
+class CoverageError(ValueError):
+    """A snapshot exists but the scope of its provider read is unknown."""
+
+
+def coverage(manifest):
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("unavailable"), dict):
+        raise CoverageError("Snapshot coverage is unknown. Check the manifest or take a new backup.")
+    return manifest["unavailable"]
+
+
+def manifest_counts(manifest):
+    coverage(manifest)
+    counts = manifest.get("counts")
+    if (not isinstance(counts, dict) or not counts or
+            any(not isinstance(k, str) or not k or k.startswith("_") or
+                type(v) is not int or v < 0 for k, v in counts.items())):
+        raise CoverageError("Missing or invalid snapshot counts.")
+    return counts
+
+
+def coverage_stamp(slug, ts):
+    m = read_manifest(slug, ts)
+    coverage(m)
+    # Namespace both history and overview caches by comparison semantics.
+    stamp = hashlib.sha256(b"partial-collections-v4:")
+    stamp.update(json.dumps(m, sort_keys=True).encode())
+    # Invalidate on a changed or replaced payload even if the manifest survived.
+    if _TS_RE.fullmatch(ts or ""):
+        try:
+            info = os.stat(os.path.join(snapshot_dir(slug, ts), "objects.json.enc"))
+            stamp.update(str((info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)).encode())
+        except FileNotFoundError:
+            stamp.update(b"missing")
+    return stamp.hexdigest()
+
+
+def read_for_diff(tenant_slug: str, ts: str, data_key: bytes) -> dict:
+    """Keep comparison metadata separate from normal restore payloads."""
+    data = read_snapshot(tenant_slug, ts, data_key)
+    manifest = read_manifest(tenant_slug, ts)
+    excluded = coverage(manifest)
+    counts = manifest.get("counts")
+    if not isinstance(data, dict):
+        raise CoverageError("Snapshot payload must contain collections.")
+    for values in data.values():
+        if not isinstance(values, (list, dict)) or (isinstance(values, list) and
+                any(not isinstance(obj, dict) for obj in values)):
+            raise CoverageError("Unreadable collection in snapshot. Check this backup.")
+    if counts is None:
+        # A refusal-only record has no comparable payload. Preserve explicit
+        # refusals for the UI, never infer that missing collections are empty.
+        if not excluded or set(data) - set(excluded) or any(data.values()):
+            raise CoverageError("Missing snapshot counts. Check this backup.")
+    elif manifest_counts(manifest) != {k: len(v) for k, v in data.items()}:
+        raise CoverageError("Snapshot collections differ from the recorded counts. Check this backup.")
+    return {**data, "_unavailable": excluded}
+
+
 def list_snapshots(tenant_slug: str) -> list[str]:
     base = os.path.join(get_settings().data_dir, _safe_slug(tenant_slug))
     if not os.path.isdir(base):

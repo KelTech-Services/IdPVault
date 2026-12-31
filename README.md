@@ -36,9 +36,16 @@ diff any two points in time, get alerted on config drift, and restore objects wh
 
 ## Quick deploy (Docker Compose / Portainer stack)
 
-See `docker/compose.example.yaml`. Single app image + Postgres, no other
-dependencies - and **zero configuration**: `docker compose up -d` is the whole
-install. On first boot the app generates its master encryption key inside the
+Set `POSTGRES_PASSWORD` in the Portainer stack environment or export it in
+your Compose shell. Generate a unique URL-safe password with `openssl rand -hex 24`
+and save it securely for redeploys. For an existing volume, use the current
+database password. Changing this variable alone does not rotate it.
+
+From the repository root, run `docker compose -f docker/compose.example.yaml up -d`
+or paste the example into Portainer and deploy with pull. Keep port 8480
+private until you finish creating the administrator.
+
+On first boot the app generates its master encryption key inside the
 `idpvault_secrets` volume, fixes volume ownership, and drops to a non-root
 user. **Back the key up right after first boot**
 (`docker cp idpvault:/secrets/master.key ./master.key.backup`) - without it,
@@ -52,9 +59,6 @@ volume names for host paths in the stack - the app handles ownership itself.
 The app runs as uid 10001 by default; set `PUID` and `PGID` in the stack
 environment to run under your own user/group ids instead (the usual NAS
 convention) - ownership fixes follow whichever ids you choose.
-Setting `POSTGRES_PASSWORD` in the stack environment is recommended (the DB is
-only reachable inside the stack's private network).
-
 ```yaml
 services:
   idpvault:
@@ -64,9 +68,10 @@ services:
     ports:
       - "8480:8080"
     environment:
-      IDPVAULT_DATABASE_URL: postgresql+psycopg://idpvault:${POSTGRES_PASSWORD:-idpvault-internal}@idpvault-db:5432/idpvault
+      IDPVAULT_DATABASE_URL: postgresql+psycopg://idpvault:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@idpvault-db:5432/idpvault
       IDPVAULT_DATA_DIR: /data
       IDPVAULT_MASTER_KEY_FILE: /secrets/master.key
+      IDPVAULT_LOG_LEVEL: INFO
     volumes:
       - idpvault_data:/data
       - idpvault_secrets:/secrets
@@ -81,7 +86,7 @@ services:
     environment:
       POSTGRES_DB: idpvault
       POSTGRES_USER: idpvault
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-idpvault-internal}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
     volumes:
       - idpvault_postgres:/var/lib/postgresql/data
     healthcheck:
@@ -192,11 +197,11 @@ Flat, published pricing at https://idpvault.com.
 
 Paid licenses activate against the KelTech license server (license.keltech.ai)
 and receive an Ed25519-signed entitlement verified **offline** against a public
-key embedded in the app. The only data ever sent is your license key and a
-random install id - never your tenants, never your configuration. There is no
-telemetry anywhere in the product; the free Community tier and offline license
-files (for air-gapped installs, issued via the customer portal) make **zero**
-network connections. One license runs on one install at a time and can be
+key embedded in the app. Online licensing sends the license key and a random
+installation ID, with the app version in the User-Agent header. It does not
+send tenant credentials or configuration. Community and offline licenses
+do not require a license server connection. Provider access is still needed
+for backups and restores. One license runs on one install at a time and can be
 deactivated and moved freely. Install/manage licenses in
 **Administration → License**. If a license expires (after a 3-day grace window)
 or is removed, nothing is deleted: your oldest tenant stays fully operational,

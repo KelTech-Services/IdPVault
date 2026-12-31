@@ -87,7 +87,7 @@ function onTenantSelect(v){
   location.hash = v === 'all' ? '#/fleet' : '#/t/' + v + '/overview';
 }
 function _navBtn(hash, label, icon){
-  return `<button data-route="${hash}" class="${hash === _activeHash ? 'active' : ''}" onclick="location.hash='${hash}'">${icon || ''}<span>${esc(label)}</span></button>`;
+  return `<button data-route="${hash}" ${hash===_activeHash?'aria-current="page"':''} class="${hash === _activeHash ? 'active' : ''}" onclick="location.hash='${hash}'">${icon || ''}<span>${esc(label)}</span></button>`;
 }
 function renderNav(){
   const nav = document.getElementById('mainnav');
@@ -97,7 +97,7 @@ function renderNav(){
   if(t){
     // Single-tenant admins still need the Dashboard - it is where
     // "+ Add tenant" lives (adding tenant #2 must always be reachable).
-    if(visibleTenants().length === 1 && me && me.role === 'admin')
+    if(visibleTenants().length > 1 || me?.role === 'admin')
       html += _navBtn('#/fleet', 'Dashboard', NAV_ICONS.fleet);
     if(visibleTenants().length > 1) html += `<div class="navgroup">${esc(t.name)}</div>`;
     html += tenantPages(t).map(p => _navBtn(`#/t/${t.id}/${p.key}`, p.label, NAV_ICONS[p.key === 'settings' ? 'tsettings' : p.key])).join('');
@@ -107,7 +107,7 @@ function renderNav(){
   if(cloneEligible()) html += _navBtn('#/clone', 'Clone', NAV_ICONS.clone);
   const ap = adminPages();
   if(ap.length){
-    html += `<div class="navgroup navgroup-admin" onclick="toggleAdminGroup()">Administration <span>${_adminOpen ? '▾' : '▸'}</span></div>`;
+    html += `<button type="button" class="navgroup navgroup-admin" aria-expanded="${!!_adminOpen}" onclick="toggleAdminGroup()">Administration <span>${_adminOpen ? '▾' : '▸'}</span></button>`;
     if(_adminOpen) html += ap.map(p => _navBtn('#/' + p.key, p.label, NAV_ICONS[p.key])).join('');
   }
   nav.innerHTML = html;
@@ -125,6 +125,9 @@ function _showView(viewId, title){
   });
   const pt = document.getElementById('pagetitle');
   if(pt) pt.textContent = title;
+  const area=document.getElementById('work-area');
+  if(area) area.textContent=_activeHash.startsWith('#/t/')?'Tenant workspace':
+    _activeHash==='#/docs'?'Reference':_activeHash==='#/fleet'||_activeHash==='#/clone'?'Recovery workspace':'Administration';
 }
 function route(){
   let m, h = location.hash;
@@ -138,7 +141,8 @@ function route(){
     if(location.hash !== _activeHash){ location.hash = _activeHash; return; }
     _showView(TENANT_VIEWS[page], `${t.name} - ${TENANT_TITLES[page]}`);
     renderTenantSelector(); renderNav();
-    enterTenantPage(t, page);
+    const view=takeView();
+    restorePosition(view, enterTenantPage(t, page,view));
     return;
   }
   m = h.match(/^#\/([a-z]+)/);
@@ -154,27 +158,114 @@ function route(){
   if(location.hash !== _activeHash){ location.hash = _activeHash; return; }
   _showView(GLOBAL_VIEWS[page], GLOBAL_TITLES[page]);
   renderTenantSelector(); renderNav();
-  enterGlobalPage(page);
+  const view=takeView();
+  restorePosition(view, enterGlobalPage(page,view));
 }
-function enterGlobalPage(page){
+function enterGlobalPage(page,view){
+  if(page==='settings' && Array.isArray(view?.sections)){
+    document.querySelectorAll('#view-settings .collapser button[aria-controls]').forEach(button=>{
+      const id=button.getAttribute('aria-controls');
+      if(view.sections.includes(id) && button.getAttribute('aria-expanded')!=='true') toggleSec(id,button);
+    });
+  }
+  if(page==='audit' && view) {
+    const filter=document.getElementById('au_filter');
+    if([...filter.options].some(o=>o.value===view.audit)) filter.value=view.audit;
+  }
   if(page === 'fleet'){ loadDashboard(); loadTenants(); }
   if(page === 'clone') openClonePage();
   if(page === 'orgs') loadOrgs();
   if(page === 'appusers') loadUsers();
-  if(page === 'audit') loadAudit();
+  if(page === 'audit') return loadAudit();
   if(page === 'license') loadLicense();
   if(page === 'settings') loadSettings();
-  if(page === 'docs') loadDocs();
+  if(page === 'docs') return loadDocs(view?.doc);
 }
-function enterTenantPage(t, page){
-  if(page === 'overview') renderTenantOverview(t);
-  if(page === 'backups') showSnaps(t.id, t.slug);
-  if(page === 'changes') openChanges(t);
-  if(page === 'identity') openIdentity(t.id, t.slug);
-  if(page === 'activity') loadEvents();
+function enterTenantPage(t, page,view){
+  if(page==='activity' && view){
+    const filter=document.getElementById('ev_type');
+    if([...filter.options].some(o=>o.value===view.type)) filter.value=view.type;
+    if(typeof view.query==='string') document.getElementById('ev_q').value=view.query.slice(0,256);
+  }
+  if(page === 'overview') return renderTenantOverview(t);
+  if(page === 'backups') return loadBackupView(t,view);
+  if(page === 'changes') return openChanges(t,view);
+  if(page === 'identity') return openIdentity(t.id, t.slug, !!view);
+  if(page === 'activity') return loadEvents();
   if(page === 'settings') mountTenantSettings(t);
 }
+// Display preferences only. Forms, preview tokens and selected restore items
+// are deliberately excluded. A new route or a different account wins.
+const reloadKey='idpvault:view:v1';
+let pendingView=null, restoringView=null;
+window.addEventListener('pagehide',()=>{
+  // An interrupted boot hasn't consumed the last verified view yet.
+  if(!_activeHash) return;
+  try {
+    sessionStorage.removeItem(reloadKey);
+    if(!me?.username || !_activeHash || location.hash!==_activeHash) return;
+    const state={owner:me.username,hash:_activeHash,top:document.querySelector('.content')?.scrollTop ?? window.scrollY};
+    // A second reload may interrupt chart loading before the pane can scroll.
+    if(restoringView?.hash===state.hash && restoringView.owner===state.owner)
+      state.top=restoringView.top;
+    if(_activeHash==='#/docs') state.doc=_docKey;
+    if(_activeHash.endsWith('/backups') && _browse?.tenantId===currentTenantId &&
+       document.getElementById('browsepanel').getClientRects().length){
+      state.browse={snapshot:_browse.snap,type:_browse.type,
+        query:document.getElementById('b_search').value.slice(0,256),
+        object:document.querySelector('#b_objects #objrow')?.previousElementSibling?.dataset.oid || null};
+    }
+    if(_activeHash==='#/audit') state.audit=v('au_filter');
+    if(_activeHash.endsWith('/activity')) {
+      state.query=v('ev_q').slice(0,256); state.type=v('ev_type');
+    }
+    if(_activeHash.endsWith('/changes') && _chg?.tenantId===currentTenantId) {
+      const saved=restoringView?.owner===state.owner && restoringView.hash===state.hash ? restoringView : null;
+      state.from=saved?.from || v('chg_from'); state.to=saved?.to || v('chg_to');
+      state.cat=saved?.cat??_chg.cat; state.page=saved?.page??_chg.page;
+    }
+    if(_activeHash==='#/settings'){
+      state.sections=Array.from(document.querySelectorAll('#view-settings .collapser button[aria-expanded="true"]'),b=>b.getAttribute('aria-controls'));
+    }
+    sessionStorage.setItem(reloadKey,JSON.stringify(state));
+  } catch {}
+});
+function takeView(){
+  const view=pendingView; pendingView=null;
+  return view?.owner===me?.username && view?.hash===_activeHash ? view : null;
+}
+async function restorePosition(view,task){
+  restoringView=null;
+  if(!view) return;
+  restoringView=view;
+  const controller=new AbortController();
+  const cancel=()=>{
+    if(restoringView===view) restoringView=null;
+    controller.abort();
+  };
+  // A real interaction wins over a late layout, even on the same route.
+  for(const event of ['wheel','touchstart','pointerdown','keydown','hashchange','pagehide'])
+    window.addEventListener(event,cancel,{passive:true,signal:controller.signal});
+  try{
+    await task;
+    await document.fonts?.ready;
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    if(restoringView!==view || location.hash!==view.hash || _activeHash!==view.hash || me?.username!==view.owner) return;
+    const pane=document.querySelector('.content');
+    if(pane) pane.scrollTop=Number(view.top)||0;
+    else window.scrollTo(0,Number(view.top)||0);
+  }catch{ /* Page loaders report their own errors. */ }
+  finally{ cancel(); }
+}
 function initRouter(){
+  try{
+    const raw=sessionStorage.getItem(reloadKey);
+    sessionStorage.removeItem(reloadKey);
+    if(raw && performance.getEntriesByType('navigation')[0]?.type==='reload' && !location.search){
+      const state=JSON.parse(raw);
+      if(state?.hash===location.hash && state.owner===me?.username) pendingView=state;
+    }
+  }catch{}
   window.addEventListener('hashchange', route);
   if(!location.hash || !location.hash.startsWith('#/')) location.hash = defaultRoute();
   route();

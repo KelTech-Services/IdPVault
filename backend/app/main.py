@@ -61,7 +61,7 @@ async def lifespan(app: FastAPI):
     scheduler.shutdown(wait=False)
 
 
-app = FastAPI(title="IdPVault", version="1.4.3", lifespan=lifespan)
+app = FastAPI(title="IdPVault", version="1.5.0", lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -138,3 +138,16 @@ class UIStaticFiles(StaticFiles):
 
 
 app.mount("/", UIStaticFiles(directory="frontend", html=True), name="ui")
+
+# Outermost application middleware includes auth failures and host rejections.
+from app.core.request_log import RequestLog
+app.add_middleware(RequestLog)
+
+
+@app.exception_handler(Exception)
+async def request_failure(request: Request, exc: Exception):
+    # Starlette generates uncaught-error responses outside user middleware.
+    from starlette.responses import PlainTextResponse
+    rid = getattr(request.state, "request_log", {}).get("request_id")
+    headers = {"X-Request-ID": rid} if rid else {}
+    return PlainTextResponse("Internal Server Error", status_code=500, headers=headers)

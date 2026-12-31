@@ -62,6 +62,12 @@ class ActivationError(Exception):
         self.status = status
 
 
+class InvalidEntitlement(ActivationError):
+    def __init__(self):
+        super().__init__("License server returned an invalid response. Check the "
+                         "key and retry. The installed license was not changed.", 502)
+
+
 class ServerUnreachable(Exception):
     pass
 
@@ -92,7 +98,38 @@ def _post(path: str, key: str) -> dict:
         except Exception:
             detail = f"license server error {r.status_code}"
         raise ActivationError(detail, r.status_code)
-    return r.json()
+    if r.status_code != 200:
+        raise InvalidEntitlement()
+    try:
+        return r.json()
+    except ValueError:
+        raise InvalidEntitlement() from None
+
+
+def _verified_response(path: str, key: str) -> dict:
+    """Validate before replacing an entitlement. Grace is for existing installs."""
+    from app.core import license as lic
+    resp = _post(path, key)
+    if not isinstance(resp, dict) or resp.get("ok") is not True:
+        raise InvalidEntitlement()
+    token = resp.get("entitlement")
+    data = lic.verify(token) if isinstance(token, str) else None
+    # verify checks signature, product, install and expiry for entitlements.
+    if (not data or data.get("kind") != "entitlement"
+            or data.get("_status") != "active"
+            or data.get("license_key") != norm_key(key)[:9] + "..."
+            or not isinstance(data.get("tier"), str) or not data["tier"].strip()
+            or data["tier"] != resp.get("tier")
+            or "expires" not in data or data["expires"] != resp.get("paid_through")
+            or "max_tenants" not in data or data["max_tenants"] != resp.get("max_tenants")
+            or not isinstance(data.get("features"), list)
+            or not all(isinstance(f, str) for f in data["features"])):
+        raise InvalidEntitlement()
+    for field in ("max_tenants", "max_users", "expires"):
+        value = data.get(field)
+        if value is not None and (type(value) is not int or value <= 0):
+            raise InvalidEntitlement()
+    return resp
 
 
 def _store(value: dict) -> None:
@@ -116,7 +153,7 @@ def stored() -> dict:
 def activate(key: str) -> dict:
     """Activate an IDPV key against the license server and store the returned
     entitlement. Returns the server response."""
-    resp = _post("/v1/activate", key)
+    resp = _verified_response("/v1/activate", key)
     _store({"kind": "activation", "key": norm_key(key),
             "token": resp["entitlement"],
             "refreshed": int(datetime.now(timezone.utc).timestamp()),
@@ -125,14 +162,12 @@ def activate(key: str) -> dict:
 
 
 def deactivate_remote(key: str) -> bool:
-    """Best-effort release on the server (idempotent there). Returns True if
-    the server acknowledged; False if unreachable/refused - the local license
-    is cleared by the caller regardless."""
+    """Acknowledge a move only after explicit confirmation from the service."""
     try:
-        _post("/v1/deactivate", key)
-        return True
-    except (ActivationError, ServerUnreachable) as e:
-        log.warning("license deactivate (server-side) failed: %s", e)
+        result = _post("/v1/deactivate", key)
+        return isinstance(result, dict) and result.get("ok") is True and result.get("released") is True
+    except (ActivationError, ServerUnreachable, ValueError):
+        log.warning("License release could not be confirmed")
         return False
 
 
@@ -146,10 +181,12 @@ def refresh() -> None:
         return
     now = int(datetime.now(timezone.utc).timestamp())
     try:
-        resp = _post("/v1/refresh", cur["key"])
+        resp = _verified_response("/v1/refresh", cur["key"])
         _store({**cur, "token": resp["entitlement"], "refreshed": now,
                 "refresh_error": None})
         log.info("license entitlement refreshed")
+    except InvalidEntitlement:
+        log.warning("Invalid license refresh response; keeping installed license")
     except ActivationError as e:
         # 409 = another install took the activation; 403 = revoked/expired.
         # Record it for the UI; the entitlement lapses on its own schedule.

@@ -3,6 +3,59 @@
 All notable changes to IdPVault are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/); versions are the deployed image tags.
 
+## [Unreleased]
+
+## [1.5.0] - 2026-12-30
+
+### Tenant management
+- The dashboard, snapshot history, recovery dialogs and settings now support
+  keyboard navigation and narrow screens. Tenant limits are checked before
+  sending credentials to a provider.
+- Restore previews separate eligible changes from provider-managed, skipped
+  and unsupported objects. Configuration clones include all eligible changes.
+- The Compose example now requires POSTGRES_PASSWORD. For an existing
+  database use its current password; changing the variable does not rotate it.
+
+### Licensing and diagnostics
+- Activation and refresh validate the signed entitlement before replacing
+  an installed license. Invalid responses leave the previous license intact.
+- Request IDs connect HTTP responses to access and audit logs. Configure
+  trusted proxies only for controlled forwarding paths. Direct connections
+  use the socket peer without requiring a proxy.
+
+### Local password compatibility
+- Setup, sign-in, invitations, password changes and confirmation dialogs now
+  preserve leading and trailing spaces. Existing password hashes are unchanged.
+  If the old form removed spaces from a saved password, enter the password
+  without those outer spaces. SSO is unaffected.
+- Before rolling back to a version that trims passwords, verify access with
+  an authorized administrator account that does not rely on outer spaces.
+  A password created with outer spaces in this version will not match if
+  the older form strips them.
+
+### Recovery and review
+- Check the selected tenant, snapshot and objects in a fresh restore preview.
+  Changing the selection invalidates the earlier preview. If a user is no
+  longer selectable, choose again rather than expanding the restore scope.
+- Missing or unreadable collections are not evidence of deletion. An explicitly
+  empty collection still counts as a successful read. Check coverage before
+  interpreting a zero change count.
+- The backup view restores its position after delayed charts and history load.
+  Keyboard users can select snapshots and dismiss dialogs without a pointer.
+
+### Upgrade and rollback
+Record the previous image digest and back up the database, data and encryption
+keys together. Check both configuration and identity schedules, including
+defaults: numeric weekdays now use Sunday 0 or 7, Monday 1 through Saturday 6.
+Earlier versions use Monday 0 and may reject 7. Confirm the intended local
+weekday and next run before and after a version change. Use named weekdays
+where supported for compatibility; review lists and ranges individually.
+
+Keep the existing mounts and keys. Verify login, permissions, tenant inventory
+and readability of a known snapshot. If these checks fail, stop writes and
+return to the recorded image with compatible schedules. Reload the browser
+without cache and preview any pending restore again before applying it.
+
 ## [1.4.3] - 2026-08-08
 
 ### Security

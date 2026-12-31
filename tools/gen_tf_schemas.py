@@ -9,7 +9,7 @@ block schemas. Descriptions are dropped (that is most of the raw dump's bulk).
 
 Usage (from repo root, needs docker):
     python3 tools/gen_tf_schemas.py            # full run: dump via docker, then trim
-    python3 tools/gen_tf_schemas.py dump.json  # trim a pre-dumped schemas.json
+    python3 tools/gen_tf_schemas.py dump.json  # use a dump from the pinned versions only
 """
 import json
 import os
@@ -25,14 +25,16 @@ PROVIDERS = {
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                        "..", "backend", "app", "core", "tfschemas")
 
+# Keep generation and the exported provider constraints in sync.
+VERSIONS = {"authentik": "2026.11.0", "okta": "8.2.0", "auth0": "1.66.0"}
 MAIN_TF = """terraform {
   required_providers {
-    authentik = { source = "goauthentik/authentik" }
-    okta      = { source = "okta/okta" }
-    auth0     = { source = "auth0/auth0" }
+    authentik = { source = "goauthentik/authentik", version = "= %(authentik)s" }
+    okta      = { source = "okta/okta", version = "= %(okta)s" }
+    auth0     = { source = "auth0/auth0", version = "= %(auth0)s" }
   }
 }
-"""
+""" % VERSIONS
 
 
 def dump_schemas() -> dict:
@@ -61,6 +63,8 @@ def trim_block(block: dict) -> dict:
         }
     for name, b in (block.get("block_types") or {}).items():
         out["blocks"][name] = {"nesting": b.get("nesting_mode"),
+                               "min_items": b.get("min_items", 0),
+                               "max_items": b.get("max_items", 0),
                                "schema": trim_block(b.get("block", {}))}
     return out
 
@@ -75,6 +79,7 @@ def main():
     for src, short in PROVIDERS.items():
         ps = data["provider_schemas"][src]
         trimmed = {
+            "provider_version": VERSIONS[short],
             "provider_source": src.removeprefix("registry.terraform.io/"),
             "resources": {r: trim_block(s.get("block", {}))
                           for r, s in ps.get("resource_schemas", {}).items()},

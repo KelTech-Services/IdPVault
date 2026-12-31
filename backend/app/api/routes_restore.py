@@ -3,7 +3,7 @@ write-level access: global admin, or org_admin within their own org (MSP)."""
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from app.core.restore import run_restore
+from app.core.restore import run_restore, require_preview
 from app.core.security import require_tenant_write
 from app.models.db import RestoreRun, SessionLocal, Tenant
 
@@ -32,6 +32,7 @@ class RestoreSelection(BaseModel):
 
 
 class RestoreIn(BaseModel):
+    preview_id: int | None = None
     snapshot_ts: str
     selection: RestoreSelection | None = None
     target_tenant_id: int | None = None  # set = clone/promote into another tenant
@@ -62,7 +63,7 @@ def preview(tenant_id: int, body: RestoreIn, request: Request) -> dict:
     except FileNotFoundError:
         raise HTTPException(404, "snapshot not found")
     except ValueError as e:
-        raise HTTPException(404, str(e))
+        raise HTTPException(409, str(e))
 
 
 @router.post("/tenants/{tenant_id}/restore/apply")
@@ -76,6 +77,13 @@ def apply(tenant_id: int, body: RestoreIn, request: Request) -> dict:
         if t is None:
             raise HTTPException(404, "tenant not found")
         _require_reauth(db, request, body.password or "", t.slug, "restore.apply")
+        prior = db.get(RestoreRun, body.preview_id) if body.preview_id else None
+        try:
+            require_preview(prior, request.state.user["username"], tenant_id,
+                            body.target_tenant_id or tenant_id, body.snapshot_ts,
+                            body.selection.model_dump() if body.selection else None)
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
         slug = t.slug
     from app.core import storage
     if body.snapshot_ts not in storage.list_snapshots(slug):
@@ -86,7 +94,7 @@ def apply(tenant_id: int, body: RestoreIn, request: Request) -> dict:
     from app.core.jobs import enqueue
     jid = enqueue("config_restore", body.target_tenant_id or tenant_id,
                   request.state.user["username"],
-                  params={"source_tenant_id": tenant_id,
+                  params={"source_tenant_id": tenant_id, "preview_id": body.preview_id,
                           "snapshot_ts": body.snapshot_ts,
                           "selection": body.selection.model_dump() if body.selection else None,
                           "actor": request.state.user["username"],
@@ -172,4 +180,4 @@ def run_detail(tenant_id: int, run_id: int, request: Request) -> dict:
             raise HTTPException(404, "restore run not found")
         return {"id": r.id, "snapshot_ts": r.snapshot_ts, "mode": r.mode,
                 "actor": r.actor, "note": r.note, "summary": r.summary,
-                "results": r.results, "at": r.at.isoformat()}
+                "results": {k:v for k,v in (r.results or {}).items() if k != "review"}, "at": r.at.isoformat()}

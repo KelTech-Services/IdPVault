@@ -37,6 +37,7 @@ class SettingsIn(BaseModel):
     state_poll_minutes: int | None = None  # live-view refresh cadence (default 15; 0 disables)
     state_users_cache_minutes: int | None = None  # Live State users cache TTL (default 60, min 5)
     stale_backup_hours: int | None = None     # alert if scheduled backup older than this (default 26)
+    trusted_proxies: str | None = None
     public_url: str | None = None             # canonical public URL (links, https, host enforcement)
     enforce_host: bool | None = None          # reject requests whose Host != public_url host
 
@@ -61,7 +62,7 @@ def get_settings_api() -> dict:
         smtp.pop("password_enc", None)
         smtp["password_set"] = bool(_get(db, "smtp").get("password_enc"))
         general = _get(db, "general")
-        return {"smtp": smtp, **general}
+        return {"smtp": smtp, "trusted_proxies": "", **general}
 
 
 @router.put("/settings")
@@ -90,6 +91,9 @@ def put_settings(body: SettingsIn, request: Request) -> dict:
                 if k == "org_timezone" and v != general.get("org_timezone", "UTC"):
                     tz_changed = True
                 general[k] = v
+        if body.trusted_proxies is not None:
+            from app.core.request_log import normalize_proxies
+            general["trusted_proxies"] = normalize_proxies(body.trusted_proxies)
         _put(db, "general", general)
         db.add(AuditLog(actor=request.state.user["username"], action="settings.update", detail={}))
         db.commit()

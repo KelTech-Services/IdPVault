@@ -39,7 +39,7 @@ def install_license(body: LicenseIn, request: Request) -> dict:
         try:
             resp = act.activate(raw)
         except act.ActivationError as e:
-            raise HTTPException(e.status if e.status in (403, 404, 409) else 422,
+            raise HTTPException(e.status if e.status in (403, 404, 409, 502) else 422,
                                 str(e))
         except act.ServerUnreachable:
             raise HTTPException(502, "could not reach the license server "
@@ -86,12 +86,13 @@ def _audit(request: Request, action: str, detail: dict) -> None:
 
 @router.delete("/license")
 def clear_license(request: Request) -> dict:
-    # Activation kind: release the server-side binding first (best effort) so
-    # the key is immediately usable on another install.
+    # Preserve local activation until a remote release is confirmed.
     cur = act.stored()
     released = None
-    if cur.get("kind") == "activation" and cur.get("key"):
-        released = act.deactivate_remote(cur["key"])
+    if cur.get("kind") == "activation":
+        released = bool(cur.get("key")) and act.deactivate_remote(cur["key"])
+        if not released:
+            raise HTTPException(502, "License release was not confirmed. The local license was kept. Check connectivity and retry before moving this key.")
     with SessionLocal() as db:
         row = db.get(Setting, "license")
         if row is not None:

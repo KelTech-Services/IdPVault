@@ -103,8 +103,9 @@ def fetch_metadata(url: str) -> dict:
     # hostile endpoint cannot stream until we run out of memory.
     if urlparse(url).scheme not in ("http", "https"):
         raise ValueError("the metadata URL must be http or https")
-    r = httpx.get(url, headers=_UA, timeout=15, follow_redirects=True,
-                  max_redirects=3)
+    with httpx.Client(headers=_UA, timeout=15, follow_redirects=True,
+                      max_redirects=3) as client:
+        r = client.get(url)
     r.raise_for_status()
     if len(r.content) > _MAX_METADATA_BYTES:
         raise ValueError("that metadata document is unreasonably large")

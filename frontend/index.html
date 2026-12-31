@@ -9,53 +9,55 @@
 </head>
 <body>
 
-<div id="loginview" class="hidden">
+<div id="loginview" role="main" class="hidden">
+  <aside class="entry-mark"><svg aria-hidden="true" viewBox="0 0 196 118" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 59h180M42 59v34h50m61-34V25h30" opacity=".65"/><circle cx="23" cy="59" r="5"/><circle cx="94" cy="93" r="5"/><circle cx="184" cy="25" r="5"/><circle cx="101" cy="59" r="32" stroke-dasharray="162 40"/><path d="M70 33v18h18m13-12v21l14 9" stroke-width="4"/></svg><h1>Identity recovery</h1><p>Find a trusted snapshot. Review what changed before you restore.</p></aside>
   <div class="logincard" id="logincard">
     <img src="/IdPVault_light_logo.png" alt="IdPVault">
-    <h3>Sign in</h3>
+    <h3>Sign in</h3><p class="task-note">Review identity backups and recover changes.</p>
     <div id="ssowrap" class="hidden">
       <button id="ssobtn" class="primary" style="width:100%" onclick="ssoLogin()">Sign in with SSO</button>
       <p class="muted" id="ssodivider" style="text-align:center;font-size:.74rem;margin:8px 0">or sign in with your password</p>
       <p class="muted hidden" id="ssopwlink" style="text-align:center;font-size:.78rem;margin:10px 0"><a href="#" onclick="showPasswordLogin();return false">Sign in with your password</a></p>
     </div>
     <div id="pwlogin">
-    <div><span class="lbl">Email or username</span><input id="l_user" autocomplete="username"></div>
-    <div><span class="lbl">Password</span><input id="l_pass" type="password" autocomplete="current-password"></div>
-    <div id="l_mfawrap" class="hidden"><span class="lbl">Authenticator code</span><input id="l_totp" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code"></div>
+    <div><label for="l_user" class="lbl">Email or username</label><input aria-describedby="l_err" id="l_user" autocomplete="username"></div>
+    <div><label for="l_pass" class="lbl">Password</label><input aria-describedby="l_err" id="l_pass" type="password" autocomplete="current-password"></div>
+    <div id="l_mfawrap" class="hidden"><label for="l_totp" class="lbl">Authenticator code</label><input aria-describedby="l_err" id="l_totp" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code"></div>
     <button class="primary" onclick="doLogin()">Sign in</button>
     <button onclick="showForgot()" style="background:none;border:none;color:var(--accent);font-size:.8rem;cursor:pointer;padding:0">Forgot password?</button>
     </div>
     <div id="forgotwrap" class="hidden" style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
-      <span class="lbl">Username or email</span><input id="fg_id" placeholder="enter your username or email">
+      <label for="fg_id" class="lbl">Username or email</label><input id="fg_id" placeholder="enter your username or email">
       <button class="primary" style="margin-top:8px" onclick="doForgot()">Send reset link</button>
     </div>
-    <p id="l_err" class="muted" style="text-align:center;font-size:.8rem"></p>
+    <p role="alert" id="l_err" class="muted" style="text-align:center;font-size:.8rem"></p>
   </div>
   <div class="logincard hidden" id="setupcard">
     <img src="/IdPVault_light_logo.png" alt="IdPVault">
-    <h3>Welcome - create the admin account</h3>
-    <div><span class="lbl">Admin username</span><input id="su_user" autocomplete="username"></div>
-    <div><span class="lbl">Password (min 8 chars)</span><input id="su_pass" type="password" autocomplete="new-password"></div>
-    <div><span class="lbl">Confirm password</span><input id="su_pass2" type="password" autocomplete="new-password"></div>
+    <h3>Create the first administrator</h3>
+    <div><label for="su_user" class="lbl">Admin username</label><input aria-describedby="su_err" id="su_user" autocomplete="username"></div>
+    <div><label for="su_pass" class="lbl">Password (min 8 chars)</label><input aria-describedby="su_err" id="su_pass" type="password" autocomplete="new-password"></div>
+    <div><label for="su_pass2" class="lbl">Confirm password</label><input aria-describedby="su_err" id="su_pass2" type="password" autocomplete="new-password"></div>
     <button class="primary" onclick="doSetup()">Create admin &amp; sign in</button>
-    <p id="su_err" class="muted" style="text-align:center;font-size:.8rem"></p>
+    <p role="alert" id="su_err" class="muted" style="text-align:center;font-size:.8rem"></p>
     <p class="muted" style="text-align:center;font-size:.74rem;margin-top:8px">An encryption master key was generated on first boot. <b>Back it up</b> - without it, snapshots are unrecoverable. How-to: Docs → Deployment &amp; proxy (after sign-in).</p>
   </div>
   <div class="logincard hidden" id="invitecard">
     <img src="/IdPVault_light_logo.png" alt="IdPVault">
-    <h3>Welcome - set your password</h3>
-    <div><span class="lbl">New password (min 8 chars)</span><input id="i_pass" type="password" autocomplete="new-password"></div>
-    <div><span class="lbl">Confirm password</span><input id="i_pass2" type="password" autocomplete="new-password"></div>
+    <h3>Set your password</h3>
+    <div><label for="i_pass" class="lbl">New password (min 8 chars)</label><input id="i_pass" type="password" autocomplete="new-password"></div>
+    <div><label for="i_pass2" class="lbl">Confirm password</label><input id="i_pass2" type="password" autocomplete="new-password"></div>
     <button class="primary" onclick="acceptInvite()">Set password</button>
     <p id="i_err" class="muted" style="text-align:center;font-size:.8rem"></p>
   </div>
 </div>
 
 <div id="appview" class="hidden">
-<aside class="sidebar">
+<aside class="sidebar" id="appMenu" aria-label="Workspace">
+  <button class="nav-toggle" type="button" id="navClose">Close menu</button>
   <div class="brand"><img src="/IdPVault_light_logo.png" alt="IdPVault"></div>
-  <div id="tenantselwrap" class="hidden"><select id="tenantsel" onchange="onTenantSelect(this.value)" title="Switch tenant"></select></div>
-  <nav id="mainnav"></nav>
+  <div id="tenantselwrap" class="hidden"><label class="context-label" for="tenantsel">Workspace</label><select id="tenantsel" aria-label="Tenant" onchange="onTenantSelect(this.value)" title="Switch tenant"></select></div>
+  <nav id="mainnav" aria-label="Workspace navigation"></nav>
   <div id="navjobs" class="hidden"></div>
   <div class="sidebar-foot">
     <div id="userchip">
@@ -70,58 +72,55 @@
     </div>
   </div>
 </aside>
+<div id="navShade" hidden></div>
 <div class="content">
   <div class="topbar">
-    <h1 id="pagetitle">Dashboard</h1>
+    <button class="nav-toggle" type="button" id="navOpen" aria-expanded="false" aria-controls="appMenu">Menu</button>
+    <div class="page-context"><span id="work-area">Recovery workspace</span><h1 id="pagetitle">Dashboard</h1></div>
     <div class="topbar-right"><span class="health"><span id="healthdot" title="API health"></span> API</span><span class="ver" id="appver"></span></div>
   </div>
 <main id="view-fleet">
-  <section class="cards" id="statcards"></section>
-  <section class="chartgrid hidden" id="chartrow">
-    <div class="card"><div class="lbl2">Changes · last 14 days</div><div class="chart" id="ch_events"></div></div>
-    <div class="card"><div class="lbl2">Backup runs · last 14 days</div><div class="chart" id="ch_runs"></div></div>
-    <div class="card"><div class="lbl2">Storage by tenant</div><div class="chart" id="ch_storage"></div></div>
-  </section>
+  <section class="cards" id="statcards" aria-label="Backup coverage and storage"><p class="muted" role="status">Checking coverage…</p></section>
   <div id="unbackedpanel" class="hidden"></div>
   <div id="renewalpanel" class="hidden"></div>
   <section class="panel">
-    <h2>Tenants <span class="spacer"></span><button id="addtenantbtn" class="primary adminonly" onclick="toggleAdd()">+ Add tenant</button></h2>
+    <h2>Tenant recovery <span class="spacer"></span><button id="addtenantbtn" class="primary adminonly" onclick="toggleAdd()">+ Add tenant</button></h2>
     <div id="fleet_formhost">
     <div id="addform" class="hidden">
       <p id="formtitle" class="muted" style="margin-bottom:4px;font-size:.8rem"></p>
       <div class="setsec">
         <div><div class="sst">Connection</div><div class="ssd">Which IdP this tenant is, where it lives, and how IdPVault authenticates to it. Credentials are encrypted at rest and never shown again after saving.</div></div>
         <div class="formgrid">
-          <div><label>Provider</label><select id="f_provider" onchange="onProviderChange()"><option value="authentik">Authentik</option><option value="okta">Okta</option><option value="auth0">Auth0</option></select></div>
-          <div><label>Name</label><input id="f_name" placeholder="Acme Authentik"></div>
-          <div><label>Slug</label><input id="f_slug" placeholder="acme-authentik"></div>
-          <div><label>Base URL</label><input id="f_url" placeholder="https://auth.acme.com"></div>
-          <div id="fd_org" class="hidden"><label>Client org (MSP)</label><select id="f_org"></select></div>
-          <div id="fd_token"><label>API token</label><input id="f_token" type="password" placeholder="paste token - encrypted at rest"></div>
-          <div id="fd_clientid" class="hidden"><label>Client ID</label><input id="f_clientid" placeholder="Auth0 M2M application Client ID"></div>
-          <div id="fd_clientsecret" class="hidden"><label>Client Secret</label><input id="f_clientsecret" type="password" placeholder="Auth0 M2M application Client Secret"></div>
+          <div><label for="f_provider">Provider</label><select id="f_provider" onchange="onProviderChange()"><option value="authentik">Authentik</option><option value="okta">Okta</option><option value="auth0">Auth0</option></select></div>
+          <div><label for="f_name">Name</label><input id="f_name" placeholder="Acme Authentik"></div>
+          <div><label for="f_slug">Slug</label><input id="f_slug" placeholder="acme-authentik"></div>
+          <div><label for="f_url">Base URL</label><input id="f_url" placeholder="https://auth.acme.com"></div>
+          <div id="fd_org" class="hidden"><label for="f_org">Client org (MSP)</label><select id="f_org"></select></div>
+          <div id="fd_token"><label for="f_token">API token</label><input id="f_token" type="password" placeholder="paste token - encrypted at rest"></div>
+          <div id="fd_clientid" class="hidden"><label for="f_clientid">Client ID</label><input id="f_clientid" placeholder="Auth0 M2M application Client ID"></div>
+          <div id="fd_clientsecret" class="hidden"><label for="f_clientsecret">Client Secret</label><input id="f_clientsecret" type="password" placeholder="Auth0 M2M application Client Secret"></div>
         </div>
       </div>
       <div class="setsec">
         <div><div class="sst">Config backup</div><div class="ssd">Automatic configuration snapshots - the backbone of drift detection and restore. Schedules run in the org timezone (Administration &gt; System settings); backups queue and run one at a time, and same-tenant runs never overlap.</div></div>
         <div class="formgrid">
           <div><label>Backup schedule</label><div id="sched_fs"></div></div>
-          <div><label>Retention (snapshots to keep)</label><input id="f_keep" type="number" value="30"></div>
+          <div><label for="f_keep">Retention (snapshots to keep)</label><input id="f_keep" type="number" value="30"></div>
         </div>
       </div>
       <div class="setsec" id="sec_dr">
         <div><div class="sst">Full-DR</div><div class="ssd">Optional, self-hosted Authentik only: store a complete encrypted database dump alongside every config snapshot for full disaster recovery. Dumps can be large - each retained snapshot keeps its dump.</div></div>
         <div class="formgrid">
-          <div style="grid-column:span 2"><label>Full-DR Postgres URL <span class="tipi" title="Full-DR stores a complete database dump with every config snapshot. Format: postgresql://user:password@host:5432/dbname. If the password contains special characters (@ : / #) they must be URL-encoded (@ becomes %40) - the form checks this when you save. Dumps can be large even for small instances (the database includes Authentik's event logs) - keep your retention count in mind, since each retained snapshot keeps its dump.">ⓘ</span></label><input id="f_dburl" type="password" placeholder="postgresql://user:pass@host:5432/authentik - leave blank to skip"></div>
-          <div id="fd_dbevents"><label>Event and session data <span class="tipi" title="Applies to the Full-DR dump only. Excluded skips the rows of ephemeral and history tables (login sessions, background task logs, event history), which shrinks dumps dramatically. The tables stay in the dump so restores boot clean - users sign in again after a full-DR restore, and historical events are not included.">ⓘ</span></label><select id="f_dbevents"><option value="false">Included (complete database)</option><option value="true">Excluded (much smaller dumps)</option></select></div>
+          <div style="grid-column:span 2"><label for="f_dburl">Full-DR Postgres URL <span class="tipi" title="Full-DR stores a complete database dump with every config snapshot. Format: postgresql://user:password@host:5432/dbname. If the password contains special characters (@ : / #) they must be URL-encoded (@ becomes %40) - the form checks this when you save. Dumps can be large even for small instances (the database includes Authentik's event logs) - keep your retention count in mind, since each retained snapshot keeps its dump.">ⓘ</span></label><input id="f_dburl" type="password" placeholder="postgresql://user:pass@host:5432/authentik - leave blank to skip"></div>
+          <div id="fd_dbevents"><label for="f_dbevents">Event and session data <span class="tipi" title="Applies to the Full-DR dump only. Excluded skips the rows of ephemeral and history tables (login sessions, background task logs, event history), which shrinks dumps dramatically. The tables stay in the dump so restores boot clean - users sign in again after a full-DR restore, and historical events are not included.">ⓘ</span></label><select id="f_dbevents"><option value="false">Included (complete database)</option><option value="true">Excluded (much smaller dumps)</option></select></div>
         </div>
       </div>
       <div class="setsec" id="sec_ua">
         <div><div class="sst">Users &amp; Access</div><div class="ssd">Backs up users, group memberships, and app assignments on its own schedule, with drift detection and restore. Requires a Business or MSP license.</div></div>
         <div class="formgrid">
-          <div id="fd_ident"><label>Users &amp; Access backup <span class="tipi" title="Backs up users, group memberships, and app assignments">ⓘ</span></label><select id="f_ident"><option value="false">Disabled</option><option value="true">Enabled</option></select><div id="f_ident_note" class="hidden" style="font-size:12px;opacity:.7;margin-top:4px">Requires a Business or MSP license (Administration &gt; License)</div></div>
+          <div id="fd_ident"><label for="f_ident">Users &amp; Access backup <span class="tipi" title="Backs up users, group memberships, and app assignments">ⓘ</span></label><select id="f_ident"><option value="false">Disabled</option><option value="true">Enabled</option></select><div id="f_ident_note" class="hidden" style="font-size:12px;opacity:.7;margin-top:4px">Requires a Business or MSP license (Administration &gt; License)</div></div>
           <div id="fd_identcron"><label>Users &amp; Access schedule</label><div id="sched_fi"></div></div>
-          <div id="fd_identkeep"><label>Users &amp; Access retention (keep)</label><input id="f_identkeep" type="number" value="14"></div>
+          <div id="fd_identkeep"><label for="f_identkeep">Users &amp; Access retention (keep)</label><input id="f_identkeep" type="number" value="14"></div>
         </div>
       </div>
       <div class="setfoot">
@@ -132,28 +131,34 @@
       </div>
     </div>
     </div>
-    <table>
-      <thead><tr><th>Name</th><th>Provider</th><th>Slug</th><th>Schedule</th><th>Keep</th><th style="width:340px">Actions</th></tr></thead>
+    <table class="tenant-ledger" aria-label="Tenant backups">
+      <thead><tr><th>Tenant</th><th>Provider</th><th>Latest run</th><th>Schedule</th><th>Retention</th><th>Actions</th></tr></thead>
       <tbody id="tenantbody"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
     </table>
   </section>
+  <section class="chartgrid hidden" id="chartrow">
+    <div class="card"><div class="lbl2">Changes · last 14 days</div><div class="chart" id="ch_events"></div></div>
+    <div class="card"><div class="lbl2">Backup runs · last 14 days</div><div class="chart" id="ch_runs"></div></div>
+    <div class="card"><div class="lbl2">Storage by tenant</div><div class="chart" id="ch_storage"></div></div>
+  </section>
 </main>
 <main id="view-clone" class="hidden">
+  <p class="task-note">Compare a saved configuration with another tenant. Check the destination before approving any changes.</p>
   <section class="panel">
-    <h2>Clone a tenant's configuration <span class="tipi" title="Applies a snapshot from one tenant into ANOTHER tenant of the same provider. The target is compared object-by-object first - you get a dry-run preview and select exactly what gets written. Nothing is ever deleted from the target.">ⓘ</span></h2>
-    <p class="muted" style="font-size:.84rem;margin-bottom:10px">Apply a snapshot from one tenant into another tenant of the <b>same provider</b>: promote staging to production, seed a standby instance, or spin up a matching environment. You always get a read-only preview first and pick exactly which objects to write - cloning never deletes anything from the target. Cross-provider cloning is not possible (an Okta snapshot cannot be applied to an Authentik tenant).</p>
+    <h2>Clone a tenant's configuration <span class="tipi" title="Applies a snapshot from one tenant into ANOTHER tenant of the same provider. Preview compares the tenants. Applying the configuration includes every eligible change. Nothing is ever deleted from the target.">ⓘ</span></h2>
+    <p class="muted" style="font-size:.84rem;margin-bottom:10px">Apply a snapshot from one tenant into another tenant of the <b>same provider</b>: promote staging to production, seed a standby instance, or spin up a matching environment. Preview first. Applying the configuration writes <b>all eligible changes</b> to the target. You cannot select individual objects here. Cloning does not delete objects. Cross-provider cloning is not possible (an Okta snapshot cannot be applied to an Authentik tenant).</p>
     <p class="muted" style="font-size:.84rem;margin-bottom:16px"><b>Secrets are never cloned:</b> identity providers do not export secret material, so recreated apps/providers in the target come back with NEW client secrets and signing keys (the report flags exactly which), and cloned users arrive without passwords or MFA - they reset on first login. Integrations pointed at the target need their credentials re-entered.</p>
     <div class="formgrid">
-      <div><label>Source tenant (read from)</label><select id="cl_source" onchange="cloneSourceChanged()"></select></div>
-      <div><label>Target tenant (WRITTEN TO)</label><select id="cl_target"></select></div>
+      <div><label for="cl_source">Source tenant (read from)</label><select id="cl_source" onchange="cloneSourceChanged()"></select></div>
+      <div><label for="cl_target">Target tenant (WRITTEN TO)</label><select id="cl_target"></select></div>
       <div><label>What to clone</label>
         <div style="display:flex;gap:18px;align-items:center;padding-top:8px">
           <label style="display:inline-flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0;font-size:.84rem;color:var(--text);cursor:pointer;margin:0"><input type="checkbox" id="cl_do_cfg" checked onchange="cloneTypeChanged()"> Config</label>
           <label id="cl_ua_wrap" style="display:inline-flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0;font-size:.84rem;color:var(--text);cursor:pointer;margin:0"><input type="checkbox" id="cl_do_ua" onchange="cloneTypeChanged()"> Users &amp; Access</label>
         </div>
       </div>
-      <div id="cl_snap_wrap"><label>Config snapshot (from source)</label><select id="cl_snap"></select></div>
-      <div id="cl_idsnap_wrap" class="hidden"><label>Users &amp; Access snapshot (from source)</label><select id="cl_idsnap"></select></div>
+      <div id="cl_snap_wrap"><label for="cl_snap">Config snapshot (from source)</label><select id="cl_snap"></select></div>
+      <div id="cl_idsnap_wrap" class="hidden"><label for="cl_idsnap">Users &amp; Access snapshot (from source)</label><select id="cl_idsnap"></select></div>
     </div>
     <button class="primary" onclick="clonePreview()">Preview clone (dry-run)</button>
     <p class="muted" style="font-size:.78rem;margin-top:12px">Applies run as background jobs with live progress, require a justification and your password, and are recorded in the target tenant's restore history. When cloning both, config applies first so groups and apps exist before Users &amp; Access attaches to them.</p>
@@ -169,27 +174,23 @@
 </main>
 <main id="view-t-overview" class="hidden">
   <section class="statusbar" id="t_overview_cards"></section>
-  <section class="chartgrid hidden" id="t_chartrow">
-    <div class="card"><div class="lbl2">Changes per backup <span class="tipi" title="Objects added, removed, and changed in each backup (config and Users & Access) compared with the backup before it">ⓘ</span><span class="spacer"></span><span class="leg"><i class="legsw" style="background:var(--green)"></i>added <i class="legsw" style="background:var(--red)"></i>removed <i class="legsw" style="background:var(--amber)"></i>changed</span></div><div class="chart" id="ch_t_changes"></div></div>
-    <div class="card"><div class="lbl2">Objects over time <span class="tipi" title="Objects captured in each backup - config objects and Users & Access objects as separate lines. A sudden drop can mean something was deleted">ⓘ</span><span class="spacer"></span><span class="leg"><i class="legsw" style="background:var(--accent)"></i>config <i class="legsw" style="background:var(--gold)"></i>users &amp; access</span></div><div class="chart" id="ch_t_objects"></div></div>
-    <div class="card"><div class="lbl2">Backup size <span class="tipi" title="Size of each backup in MB - config (encrypted snapshot plus the Full-DR database dump when enabled) and Users & Access as separate lines">ⓘ</span><span class="spacer"></span><span class="leg"><i class="legsw" style="background:var(--accent)"></i>config <i class="legsw" style="background:var(--gold)"></i>users &amp; access</span></div><div class="chart" id="ch_t_size"></div></div>
-  </section>
+
   <section class="panel">
-    <h2>Live State <span id="t_overview_src" class="muted" style="text-transform:none;letter-spacing:0;font-weight:500"></span><span class="spacer"></span>
-      <input id="lv_search" placeholder="search everything…" style="width:230px" oninput="clearTimeout(window._lvs); window._lvs=setTimeout(liveSearch, 350)">
+    <h2>Provider data <span id="t_overview_src" class="muted" style="text-transform:none;letter-spacing:0;font-weight:500"></span><span class="spacer"></span>
+      <input id="lv_search" aria-label="Search live resources" placeholder="search everything…" style="width:230px" oninput="clearTimeout(window._lvs); window._lvs=setTimeout(liveSearch, 350)">
       <button id="t_ov_trends" onclick="ovToggleCharts()" title="Trend charts: changes per backup, object counts, backup size">Show Trends <span class="tipi">ⓘ</span></button>
-      <button id="t_ov_refresh" onclick="overviewRefresh()" title="Query the provider now and compare current configuration against the latest backup">Refresh Config from provider <span class="tipi">ⓘ</span></button>
+      <button id="t_ov_refresh" onclick="overviewRefresh()" title="Query the provider now and compare current configuration against the latest backup">Refresh configuration <span class="tipi">ⓘ</span></button>
       <button id="t_ov_refreshu" class="hidden" onclick="overviewRefreshUsers()" title="Query the provider's user directory now and compare it against the latest Users &amp; Access backup. Also refreshes the Unbacked Users &amp; Access changes card. Large user lists can take a while - user APIs are fetched carefully to respect provider rate limits.">Refresh Users from provider <span class="tipi">ⓘ</span></button></h2>
     <div class="mdlayout">
       <div class="mdrail" id="ex_cats"><div class="empty">Loading…</div></div>
       <div class="mdpane">
         <div id="ex_objpanel" class="hidden">
           <div class="mdpanehead"><span class="mdtitle" id="ex_cat_label"></span><span id="ex_cat_meta" class="muted" style="font-size:.8rem"></span><span class="spacer"></span>
-            <input id="ex_search" placeholder="search objects…" style="width:240px" oninput="clearTimeout(window._exs); window._exs=setTimeout(()=>{ _ex.page = 0; exLoadObjects(); }, 300)"></div>
+            <input id="ex_search" aria-label="Search objects" placeholder="Search objects…" oninput="clearTimeout(window._exs); window._exs=setTimeout(()=>{ _ex.page = 0; exLoadObjects(); }, 300)"></div>
           <table><thead><tr><th style="width:26%">Object</th><th>ID</th><th id="ex_status_th" style="width:170px">Backup status</th><th style="width:110px"></th></tr></thead>
           <tbody id="ex_objects"></tbody></table>
           <div class="pager hidden" id="ex_pager"><span class="muted" id="ex_pageinfo"></span><span class="spacer"></span>
-            <select id="ex_pagesize" onchange="exSetPageSize()" style="width:auto"><option value="50">50 / page</option><option value="100" selected>100 / page</option><option value="250">250 / page</option></select>
+            <select id="ex_pagesize" aria-label="Objects per page" onchange="exSetPageSize()" style="width:auto"><option value="50">50 / page</option><option value="100" selected>100 / page</option><option value="250">250 / page</option></select>
             <button id="ex_prev" onclick="exPage(-1)">&lsaquo; Prev</button>
             <button id="ex_next" onclick="exPage(1)">Next &rsaquo;</button></div>
         </div>
@@ -207,18 +208,21 @@
     </div>
     <div id="t_overview_body" style="margin-top:14px"></div>
   </section>
+<section class="chartgrid hidden" id="t_chartrow">
+    <div class="card"><div class="lbl2 with-legend">Changes per backup <span class="tipi" title="Objects added, removed, and changed in each backup (config and Users & Access) compared with the backup before it">ⓘ</span><span class="leg"><span><i class="legsw" style="background:var(--green)"></i>added</span> <span><i class="legsw" style="background:var(--red)"></i>removed</span> <span><i class="legsw" style="background:var(--amber)"></i>changed</span></span></div><div class="chart" id="ch_t_changes"></div></div>
+    <div class="card"><div class="lbl2 with-legend">Objects over time <span class="tipi" title="Objects captured in each backup - config objects and Users & Access objects as separate lines. A sudden drop can mean something was deleted">ⓘ</span><span class="leg"><span><i class="legsw" style="background:var(--accent)"></i>config</span> <span><i class="legsw" style="background:var(--gold)"></i>users &amp; access</span></span></div><div class="chart" id="ch_t_objects"></div></div>
+    <div class="card"><div class="lbl2 with-legend">Backup size <span class="tipi" title="Size of each backup in MB - config (encrypted snapshot plus the Full-DR database dump when enabled) and Users & Access as separate lines">ⓘ</span><span class="leg"><span><i class="legsw" style="background:var(--accent)"></i>config</span> <span><i class="legsw" style="background:var(--gold)"></i>users &amp; access</span></span></div><div class="chart" id="ch_t_size"></div></div>
+  </section>
 </main>
 <main id="view-t-backups" class="hidden">
-  <section class="chartgrid hidden" id="b_chartrow">
-    <div class="card"><div class="lbl2">Changes per Config backup <span class="tipi" title="Objects added, removed, and changed in each config backup compared with the backup before it">ⓘ</span><span class="spacer"></span><span class="leg"><i class="legsw" style="background:var(--green)"></i>added <i class="legsw" style="background:var(--red)"></i>removed <i class="legsw" style="background:var(--amber)"></i>changed</span></div><div class="chart" id="ch_b_changes"></div></div>
-    <div class="card"><div class="lbl2">Objects over time <span class="tipi" title="Total configuration objects captured in each config backup - a sudden drop can mean something was deleted">ⓘ</span></div><div class="chart" id="ch_b_objects"></div></div>
-    <div class="card"><div class="lbl2">Backup size <span class="tipi" title="Total size of each config backup in MB (encrypted snapshot plus the Full-DR database dump when enabled)">ⓘ</span></div><div class="chart" id="ch_b_size"></div></div>
-  </section>
+  <p class="task-note">Open a snapshot to inspect it, or select two to compare. Viewing a snapshot does not restore it.</p>
+
   <section class="panel hidden" id="snappanel">
     <h2>Snapshots <span class="spacer"></span>
-      <button id="diffbtn" disabled title="Select any two backups, then Compare shows exactly what was added, removed, or changed between them." onclick="runDiff()">Compare (select 2) <span class="tipi">ⓘ</span></button>
+      <button id="diffbtn" disabled title="Select two successful backups with known coverage to compare changes." onclick="runDiff()">Compare (select 2) <span class="tipi">ⓘ</span></button>
       <button id="delsnapsbtn" class="del hidden" onclick="deleteSnapshots()">Delete selected</button></h2>
-    <table><thead><tr><th style="width:30px"><input type="checkbox" id="snapall" onchange="selAllSnaps(this.checked)"></th><th>Timestamp</th><th>Type</th><th>Status</th><th>Objects</th><th>Size</th><th>Full-DR</th><th>Changes vs previous</th><th></th></tr></thead>
+    <p id="compare-note" role="status" class="task-note"></p>
+    <table class="history-ledger"><thead><tr><th style="width:30px"><input type="checkbox" id="snapall" aria-label="Select all configuration snapshots" onchange="selAllSnaps(this.checked)"></th><th>Timestamp</th><th>Type</th><th>Status</th><th>Objects</th><th>Size</th><th>Full-DR</th><th>Changes vs previous</th><th></th></tr></thead>
     <tbody id="snapbody"></tbody></table>
   </section>
   <section class="panel hidden" id="rhpanel">
@@ -230,12 +234,12 @@
   </section>
   <section class="panel hidden" id="ospanel_cfg">
     <h2>Find in backups <span class="tipi" title="Search the change history for a config object by name. Shows when it changed or was deleted and which snapshot to restore it from. Objects that never changed while IdPVault was watching do not appear here - use Browse on a snapshot for those.">ⓘ</span>
-      <span class="spacer"></span><input id="os_q_cfg" placeholder="app, group, policy name…" style="width:260px" oninput="clearTimeout(window._osc); window._osc=setTimeout(()=>objectSearch('config'), 350)"></h2>
+      <span class="spacer"></span><input id="os_q_cfg" aria-label="Search configuration history" placeholder="app, group, policy name…" style="width:260px" oninput="clearTimeout(window._osc); window._osc=setTimeout(()=>objectSearch('config'), 350)"></h2>
     <div id="os_res_cfg"></div>
   </section>
   <section class="panel hidden" id="browsepanel">
     <h2>Browse - <span id="b_label"></span><span class="spacer"></span>
-      <input id="b_search" placeholder="search objects…" style="width:220px" oninput="clearTimeout(window._bs); window._bs=setTimeout(browseObjects, 300)">
+      <input id="b_search" aria-label="Search backup objects" placeholder="search objects…" style="width:220px" oninput="clearTimeout(window._bs); window._bs=setTimeout(browseObjects, 300)">
       <button onclick="closeInline()">Close</button></h2>
     <div class="chk" id="b_types"></div>
     <table><thead><tr><th>Object</th><th>ID</th><th style="width:90px"></th></tr></thead>
@@ -249,15 +253,21 @@
       <tbody id="diffrows"></tbody></table>
     </div>
   </section>
+<section class="chartgrid hidden" id="b_chartrow">
+    <div class="card"><div class="lbl2 with-legend">Changes per Config backup <span class="tipi" title="Objects added, removed, and changed in each config backup compared with the backup before it">ⓘ</span><span class="leg"><span><i class="legsw" style="background:var(--green)"></i>added</span> <span><i class="legsw" style="background:var(--red)"></i>removed</span> <span><i class="legsw" style="background:var(--amber)"></i>changed</span></span></div><div class="chart" id="ch_b_changes"></div></div>
+    <div class="card"><div class="lbl2">Objects over time <span class="tipi" title="Total configuration objects captured in each config backup - a sudden drop can mean something was deleted">ⓘ</span></div><div class="chart" id="ch_b_objects"></div></div>
+    <div class="card"><div class="lbl2">Backup size <span class="tipi" title="Total size of each config backup in MB (encrypted snapshot plus the Full-DR database dump when enabled)">ⓘ</span></div><div class="chart" id="ch_b_size"></div></div>
+  </section>
 </main>
 <main id="view-t-changes" class="hidden">
+  <p class="task-note">Review what changed between backups. Check the tenant and time before choosing a recovery point.</p>
   <section class="panel">
     <h2>Changes <span class="spacer"></span>
-      <span class="lbl" style="display:inline;margin:0">From</span>
+      <label for="chg_from" class="lbl" style="display:inline;margin:0">From</label>
       <select id="chg_from" onchange="runChanges()" style="width:auto"></select>
       <button onclick="chgStep(1)" aria-label="Step From one backup older">&lsaquo; Older</button>
       <button onclick="chgStep(-1)" aria-label="Step From one backup newer">Newer &rsaquo;</button>
-      <span class="lbl" style="display:inline;margin:0 0 0 10px">To</span>
+      <label for="chg_to" class="lbl" style="display:inline;margin:0 0 0 10px">To</label>
       <select id="chg_to" onchange="runChanges()" style="width:auto"></select>
     </h2>
     <p class="muted" style="font-size:.82rem;margin:-6px 0 14px">What changed between two points in time - defaults to your latest backup vs the current live configuration <span class="tipi" title="Pick any two backups, or compare a backup against Current (live from provider). Category chips filter the table; every added, removed, and changed object is listed with its changed fields.">ⓘ</span></p>
@@ -272,18 +282,14 @@
   </section>
 </main>
 <main id="view-t-identity" class="hidden">
-  <section class="chartgrid four hidden" id="id_chartrow">
-    <div class="card"><div class="lbl2">Changes per Users &amp; Access backup <span class="tipi" title="Users, memberships, and assignments added, removed, and changed in each Users & Access backup compared with the backup before it">ⓘ</span><span class="spacer"></span><span class="leg"><i class="legsw" style="background:var(--green)"></i>added <i class="legsw" style="background:var(--red)"></i>removed <i class="legsw" style="background:var(--amber)"></i>changed</span></div><div class="chart" id="ch_id_changes"></div></div>
-    <div class="card"><div class="lbl2">Directory over time <span class="tipi" title="Users, group memberships, and app assignments captured in each Users & Access backup - a sudden drop can mean mass deprovisioning">ⓘ</span><span class="spacer"></span><span class="leg"><i class="legsw" style="background:var(--accent)"></i>users <i class="legsw" style="background:var(--green)"></i>memberships <i class="legsw" style="background:var(--gold)"></i>assignments</span></div><div class="chart" id="ch_id_dir"></div></div>
-    <div class="card"><div class="lbl2">Backup size <span class="tipi" title="Size of each Users & Access backup in MB - grows with directory size; a sudden drop can mean mass deprovisioning">ⓘ</span></div><div class="chart" id="ch_id_size"></div></div>
-    <div class="card"><div class="lbl2">Backup duration <span class="tipi" title="How long each Users & Access backup took - user APIs are rate limited, so this grows with directory size. Hover a bar for the API call count">ⓘ</span></div><div class="chart" id="ch_id_effort"></div></div>
-  </section>
+  <p class="task-note">Directory backups are separate from configuration. Check user and group changes before restoring access.</p>
+
   <section class="panel hidden" id="idpanel">
     <h2>Users &amp; Access <span class="spacer"></span>
       <button class="primary ua mutating" onclick="identityBackupNow()">Backup Users &amp; Access now</button>
       <button id="delidsnapsbtn" class="del hidden" onclick="deleteIdentitySnapshots()">Delete selected</button></h2>
     <div id="id_estimate" class="muted" style="font-size:.84rem;margin-bottom:10px"></div>
-    <table><thead><tr><th style="width:30px"><input type="checkbox" id="idsnapall" onchange="selAllIdSnaps(this.checked)"></th><th>Timestamp</th><th>Users</th><th>Memberships</th><th id="id_asg_th">Assignments</th><th>Changes vs previous</th><th>Duration</th><th>API calls</th><th></th></tr></thead>
+    <table><thead><tr><th style="width:30px"><input type="checkbox" id="idsnapall" aria-label="Select all Users and Access snapshots" onchange="selAllIdSnaps(this.checked)"></th><th>Timestamp</th><th>Users</th><th>Memberships</th><th id="id_asg_th">Assignments</th><th>Changes vs previous</th><th>Duration</th><th>API calls</th><th></th></tr></thead>
     <tbody id="id_snaps"></tbody></table>
   </section>
   <section class="panel hidden" id="rhpanel_id">
@@ -293,15 +299,22 @@
   </section>
   <section class="panel hidden" id="ospanel_id">
     <h2>Find in backups <span class="tipi" title="Search the change history for a user, membership, or assignment by name. Shows when it changed or was deleted and which snapshot to restore it from. Objects that never changed while IdPVault was watching do not appear here.">ⓘ</span>
-      <span class="spacer"></span><input id="os_q_id" placeholder="user or group name…" style="width:260px" oninput="clearTimeout(window._osi); window._osi=setTimeout(()=>objectSearch('identity'), 350)"></h2>
+      <span class="spacer"></span><input id="os_q_id" aria-label="Search users and groups" placeholder="user or group name…" style="width:260px" oninput="clearTimeout(window._osi); window._osi=setTimeout(()=>objectSearch('identity'), 350)"></h2>
     <div id="os_res_id"></div>
+  </section>
+<section class="chartgrid four hidden" id="id_chartrow">
+    <div class="card"><div class="lbl2 with-legend">Changes per Users &amp; Access backup <span class="tipi" title="Users, memberships, and assignments added, removed, and changed in each Users & Access backup compared with the backup before it">ⓘ</span><span class="leg"><span><i class="legsw" style="background:var(--green)"></i>added</span> <span><i class="legsw" style="background:var(--red)"></i>removed</span> <span><i class="legsw" style="background:var(--amber)"></i>changed</span></span></div><div class="chart" id="ch_id_changes"></div></div>
+    <div class="card"><div class="lbl2 with-legend">Directory over time <span class="tipi" title="Users, group memberships, and app assignments captured in each Users & Access backup - a sudden drop can mean mass deprovisioning">ⓘ</span><span class="leg"><span><i class="legsw" style="background:var(--accent)"></i>users</span> <span><i class="legsw" style="background:var(--green)"></i>memberships</span> <span><i class="legsw" style="background:var(--gold)"></i>assignments</span></span></div><div class="chart" id="ch_id_dir"></div></div>
+    <div class="card"><div class="lbl2">Backup size <span class="tipi" title="Size of each Users & Access backup in MB - grows with directory size; a sudden drop can mean mass deprovisioning">ⓘ</span></div><div class="chart" id="ch_id_size"></div></div>
+    <div class="card"><div class="lbl2">Backup duration <span class="tipi" title="How long each Users & Access backup took - user APIs are rate limited, so this grows with directory size. Hover a bar for the API call count">ⓘ</span></div><div class="chart" id="ch_id_effort"></div></div>
   </section>
 </main>
 <main id="view-t-activity" class="hidden">
+  <p class="task-note">Check the outcome of each job, including partial runs, before relying on a backup.</p>
   <section class="panel">
     <h2>Activity <span class="spacer"></span>
-      <input id="ev_q" placeholder="search objects…" style="width:220px" oninput="clearTimeout(window._evq); window._evq=setTimeout(loadEvents, 300)">
-      <select id="ev_type" onchange="loadEvents()" style="width:auto"><option value="">All changes</option><option value="add">Added</option><option value="update">Updated</option><option value="delete">Deleted</option></select>
+      <input id="ev_q" aria-label="Search activity" placeholder="search objects…" style="width:220px" oninput="clearTimeout(window._evq); window._evq=setTimeout(loadEvents, 300)">
+      <select id="ev_type" aria-label="Activity event type" onchange="loadEvents()" style="width:auto"><option value="">All changes</option><option value="add">Added</option><option value="update">Updated</option><option value="delete">Deleted</option></select>
     </h2>
     <table>
       <thead><tr><th>When</th><th>Change</th><th>Type</th><th>Object</th><th>Snapshot</th></tr></thead>
@@ -310,86 +323,88 @@
   </section>
 </main>
 <main id="view-t-settings" class="hidden">
+  <p class="task-note">Changes here apply to this tenant’s connection and backups.</p>
   <section class="panel"><h2>Tenant settings</h2><div id="t_settings_formhost"><p class="muted" style="font-size:.85rem">Loading…</p></div></section>
 </main>
-<div id="profilemodal" class="modal hidden">
+<dialog id="profilemodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="profilemodal-title">
   <div class="box" style="width:520px">
-    <h2 style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:6px">Your profile - <span id="pf_user"></span></h2>
+    <h2 id="profilemodal-title" tabindex="-1" autofocus style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:6px">Your profile - <span id="pf_user"></span></h2>
     <h3 style="font-size:.9rem;margin:12px 0 8px">Account</h3>
     <div class="formgrid" style="grid-template-columns:1fr auto;align-items:end">
-      <div><label>Email (used for password resets)</label><input id="pf_email" type="email" placeholder="you@example.com"></div>
+      <div><label for="pf_email">Email (used for password resets)</label><input id="pf_email" type="email" placeholder="you@example.com"></div>
       <div><button class="primary" onclick="saveProfileEmail()">Save email</button></div>
-      <div><label>Time format (for times shown to you)</label><select id="pf_tf" onchange="saveTimeFormat()"><option value="auto">Automatic (browser locale)</option><option value="12">12-hour (AM/PM)</option><option value="24">24-hour</option></select></div>
+      <div><label for="pf_tf">Time format (for times shown to you)</label><select id="pf_tf" onchange="saveTimeFormat()"><option value="auto">Automatic (browser locale)</option><option value="12">12-hour (AM/PM)</option><option value="24">24-hour</option></select></div>
     </div>
     <h3 style="font-size:.9rem;margin:18px 0 8px">Change password</h3>
     <div class="formgrid" style="grid-template-columns:1fr 1fr">
-      <div><label>Current password</label><input id="pf_cur" type="password"></div>
-      <div><label>New password</label><input id="pf_new" type="password"></div>
+      <div><label for="pf_cur">Current password</label><input id="pf_cur" type="password"></div>
+      <div><label for="pf_new">New password</label><input id="pf_new" type="password"></div>
     </div>
     <button class="primary" onclick="changePassword()">Update password</button>
     <h3 style="font-size:.9rem;margin:20px 0 8px">Two-factor authentication (TOTP)</h3>
     <div id="pf_mfa"></div>
-    <div style="margin-top:18px;text-align:right"><button onclick="document.getElementById('profilemodal').classList.add('hidden')">Close</button></div>
+    <div style="margin-top:18px;text-align:right"><button data-dismiss onclick="hideDialog('profilemodal')">Close</button></div>
   </div>
-</div>
-<div id="restoremodal" class="modal hidden">
+</dialog>
+<dialog id="restoremodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="restoremodal-title">
   <div class="box wide">
-    <h2 style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Restore - <span id="r_tenant"></span></h2>
-    <p class="muted" style="font-size:.82rem;margin-bottom:12px">Snapshot <span id="r_snap"></span>. Preview is read-only. Apply writes changed objects back to the live tenant.</p>
-    <div style="margin:6px 0"><span class="lbl" style="display:inline">Restore into</span>
+    <h2 id="restoremodal-title" tabindex="-1" autofocus style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Restore - <span id="r_tenant"></span></h2>
+    <p class="muted" style="font-size:.82rem;margin-bottom:12px">Snapshot <span id="r_snap"></span>. Preview compares the snapshot with the live tenant without changing it. Apply writes only selected changes.</p>
+    <div style="margin:6px 0"><label for="r_target" class="lbl" style="display:inline">Restore into</label>
       <select id="r_target" style="width:auto;margin-left:8px"></select>
-      <span class="muted" style="font-size:.76rem">- default is the same tenant; pick another same-provider tenant to clone/promote</span></div>
+      <span class="muted" style="font-size:.76rem">Check the destination before you preview.</span></div>
     <div style="margin:10px 0"><button class="primary" onclick="restorePreview()">Run preview (dry-run)</button>
       <button id="r_applybtn" class="danger hidden" onclick="restoreApply()">Apply restore</button>
-      <button onclick="closeRestore()">Close</button></div>
-    <div id="r_summary" class="muted" style="font-size:.85rem;margin:8px 0"></div>
+      <button data-dismiss onclick="closeRestore()">Close</button></div>
+    <div id="r_summary" role="status" class="muted" style="font-size:.85rem;margin:8px 0"></div>
     <div id="r_items" style="max-height:62vh;overflow:auto"></div>
   </div>
-</div>
-<div id="idrestoremodal" class="modal hidden">
+</dialog>
+<dialog id="idrestoremodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="idrestoremodal-title">
   <div class="box wide">
-    <h2 style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Users &amp; Access restore - <span id="ir_tenant"></span></h2>
+    <h2 id="idrestoremodal-title" tabindex="-1" autofocus style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Users &amp; Access restore - <span id="ir_tenant"></span></h2>
     <p class="muted" style="font-size:.82rem;margin-bottom:12px">Snapshot <span id="ir_snap"></span>. Preview is read-only. Apply is additive: it recreates missing users, re-adds memberships/assignments, and changes existing users only when you explicitly select them for a profile revert. It never deletes anything.</p>
-    <div style="margin:10px 0"><button class="primary" onclick="identityPreview()">Run preview (dry-run)</button>
+    <div style="margin:10px 0"><button class="primary" id="ir_previewbtn" onclick="identityPreview()">Run preview (dry-run)</button>
       <button id="ir_applybtn" class="danger hidden" onclick="identityApply()">Apply restore</button>
-      <button onclick="closeIdentityRestore()">Close</button></div>
-    <div id="ir_summary" class="muted" style="font-size:.85rem;margin:8px 0"></div>
+      <button data-dismiss onclick="closeIdentityRestore()">Close</button></div>
+    <div id="ir_summary" role="status" class="muted" style="font-size:.85rem;margin:8px 0"></div>
     <div id="ir_items" style="max-height:62vh;overflow:auto"></div>
   </div>
-</div>
-<div id="justifymodal" class="modal hidden" style="z-index:90">
+</dialog>
+<dialog id="justifymodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="justifymodal-title" style="z-index:90">
   <div class="box" style="width:600px">
-    <h2 style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Confirm restore</h2>
+    <h2 id="justifymodal-title" tabindex="-1" autofocus style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Confirm restore</h2>
     <p id="jm_msg" style="font-size:.88rem;margin-bottom:12px"></p>
-    <label class="lbl">Justification <span class="tipi" title="Recorded permanently in restore history, shown in the report, and included in the Restores alert so other admins know why this was done.">ⓘ</span></label>
+    <label for="jm_note" class="lbl">Justification <span class="tipi" title="Recorded permanently in restore history, shown in the report, and included in the Restores alert so other admins know why this was done.">ⓘ</span></label>
     <input id="jm_note" placeholder="Enter the justification for this restore" style="width:100%" onkeydown="if(event.key==='Enter')document.getElementById('jm_pass').focus()">
-    <label class="lbl" style="margin-top:12px">Your password <span class="tipi" title="Restores write to the live tenant, so applying one re-verifies your identity - the same protection as deleting backups. Wrong attempts are audit-logged.">ⓘ</span></label>
-    <input id="jm_pass" type="password" autocomplete="current-password" placeholder="confirm your password" style="width:100%" onkeydown="if(event.key==='Enter')jmConfirm()">
+    <label for="jm_pass" class="lbl" style="margin-top:12px">Your password <span class="tipi" title="Restores write to the live tenant, so applying one re-verifies your identity - the same protection as deleting backups. Wrong attempts are audit-logged.">ⓘ</span></label>
+    <input id="jm_pass" aria-errormessage="toast" oninput="this.removeAttribute('aria-invalid')" type="password" autocomplete="current-password" placeholder="confirm your password" style="width:100%" onkeydown="if(event.key==='Enter')jmConfirm()">
     <div style="margin-top:16px;text-align:right">
-      <button onclick="jmCancel()">Cancel</button>
+      <button data-dismiss onclick="jmCancel()">Cancel</button>
       <button class="danger" onclick="jmConfirm()">Apply restore</button>
     </div>
   </div>
-</div>
-<div id="rhmodal" class="modal hidden">
+</dialog>
+<dialog id="rhmodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rhmodal-title">
   <div class="box wide">
-    <h2 style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Restore report - <span id="rh_title"></span></h2>
+    <h2 id="rhmodal-title" tabindex="-1" autofocus style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Restore report - <span id="rh_title"></span></h2>
     <div id="rh_detail" style="max-height:68vh;overflow:auto"></div>
-    <div style="margin-top:14px;text-align:right"><button onclick="document.getElementById('rhmodal').classList.add('hidden')">Close</button></div>
+    <div style="margin-top:14px;text-align:right"><button data-dismiss onclick="hideDialog('rhmodal')">Close</button></div>
   </div>
-</div>
-<div id="idcomparemodal" class="modal hidden">
+</dialog>
+<dialog id="idcomparemodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="idcomparemodal-title">
   <div class="box wide">
-    <h2 style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Users &amp; Access compare - <span id="idc_range"></span></h2>
+    <h2 id="idcomparemodal-title" tabindex="-1" autofocus style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Users &amp; Access compare - <span id="idc_range"></span></h2>
     <p class="muted" style="font-size:.82rem;margin-bottom:12px">What changed between two Users &amp; Access backups: users added, removed, and changed (with field values), plus membership and assignment changes. Read-only.</p>
     <div id="idc_body" style="max-height:66vh;overflow:auto"></div>
-    <div style="margin-top:14px;text-align:right"><button onclick="document.getElementById('idcomparemodal').classList.add('hidden')">Close</button></div>
+    <div style="margin-top:14px;text-align:right"><button data-dismiss onclick="hideDialog('idcomparemodal')">Close</button></div>
   </div>
-</div>
+</dialog>
 <main id="view-audit" class="hidden">
+  <p class="task-note">Review actions across the installation. Tenant activity shows the progress of individual jobs.</p>
   <section class="panel">
     <h2>Audit log <span class="spacer"></span>
-      <select id="au_filter" onchange="loadAudit()" style="width:auto">
+      <select id="au_filter" aria-label="Audit log filter" onchange="loadAudit()" style="width:auto">
         <option value="">All actions</option><option value="auth">Auth</option>
         <option value="tenant">Tenants</option><option value="restore">Restores</option>
         <option value="user">Users</option><option value="settings">Settings</option>
@@ -399,18 +414,19 @@
   </section>
 </main>
 <main id="view-users" class="hidden">
+  <p class="task-note">Manage who can use IdPVault. These are not the users backed up from your provider.</p>
   <section class="panel">
     <h2>App users <span class="spacer"></span><button id="adduserbtn" class="primary" onclick="document.getElementById('userform').classList.toggle('hidden')">+ Add user</button></h2>
     <div id="userform" class="hidden">
       <div class="formgrid">
-        <div><label>Username</label><input id="u_name"></div>
-        <div><label>Email</label><input id="u_email" type="email"></div>
-        <div><label>First name</label><input id="u_first"></div>
-        <div><label>Last name</label><input id="u_last"></div>
-        <div><label>Role</label><select id="u_role" onchange="onUserRoleChange()"><option value="user">User (read-only, all tenants)</option><option value="admin">Admin (full control)</option><option value="org_viewer">Org viewer (read-only, one org)</option><option value="org_admin">Org admin (backup &amp; restore, one org)</option></select></div>
-        <div id="ud_org" class="hidden"><label>Client org</label><select id="u_org"></select></div>
-        <div><label>Password setup</label><select id="u_mode" onchange="document.getElementById('u_pwwrap').classList.toggle('hidden', this.value!=='password')"><option value="invite">Send invite link</option><option value="password">Set password now</option></select></div>
-        <div id="u_pwwrap" class="hidden"><label>Password (min 8 characters)</label><input id="u_pw" type="password" placeholder="they can change it later in their profile"></div>
+        <div><label for="u_name">Username</label><input id="u_name"></div>
+        <div><label for="u_email">Email</label><input id="u_email" type="email"></div>
+        <div><label for="u_first">First name</label><input id="u_first"></div>
+        <div><label for="u_last">Last name</label><input id="u_last"></div>
+        <div><label for="u_role">Role</label><select id="u_role" onchange="onUserRoleChange()"><option value="user">User (read-only, all tenants)</option><option value="admin">Admin (full control)</option><option value="org_viewer">Org viewer (read-only, one org)</option><option value="org_admin">Org admin (backup &amp; restore, one org)</option></select></div>
+        <div id="ud_org" class="hidden"><label for="u_org">Client org</label><select id="u_org"></select></div>
+        <div><label for="u_mode">Password setup</label><select id="u_mode" onchange="document.getElementById('u_pwwrap').classList.toggle('hidden', this.value!=='password')"><option value="invite">Send invite link</option><option value="password">Set password now</option></select></div>
+        <div id="u_pwwrap" class="hidden"><label for="u_pw">Password (min 8 characters)</label><input id="u_pw" type="password" placeholder="they can change it later in their profile"></div>
         <div id="ud_bg" class="hidden"><label>Break-glass account</label>
           <label class="cbrow"><input id="u_bg" type="checkbox"> Keep password sign-in for this admin even when SSO is set to Required</label>
           <div class="muted" style="font-size:.76rem;margin-top:5px">The way back in if your identity provider is down. Needs MFA enabled on the account. Break-glass sign-ins are called out in the audit log.</div></div>
@@ -428,6 +444,7 @@
   </section>
 </main>
 <main id="view-orgs" class="hidden">
+  <p class="task-note">Group tenants by client to manage access boundaries.</p>
   <section class="panel">
     <h2>Client organizations <span class="spacer"></span>
       <button onclick="exportOrgs()" title="Download all orgs as CSV">Export CSV <span class="tipi">ⓘ</span></button>
@@ -438,14 +455,14 @@
     <div id="orgform" class="hidden">
       <p id="orgformtitle" class="muted" style="margin-bottom:10px;font-size:.8rem"></p>
       <div class="formgrid">
-        <div><label>Org name</label><input id="o_name" placeholder="Acme Corp"></div>
-        <div><label>Contact name</label><input id="o_cname" placeholder="Jane Doe"></div>
-        <div><label>Contact email</label><input id="o_cemail" type="email" placeholder="jane@acme.com"></div>
-        <div><label>Contact phone</label><input id="o_cphone" placeholder="+1 555 010 0100"></div>
-        <div><label>Billing memo (what you charge them)</label><input id="o_bmemo" placeholder="$150/mo identity protection"></div>
-        <div><label>Billing cadence</label><select id="o_bcad"><option value="">Not set</option><option value="monthly">Monthly</option><option value="annual">Annual</option></select></div>
-        <div><label>Next renewal date</label><input id="o_renew" type="date"></div>
-        <div style="grid-column:span 2"><label>Notes</label><input id="o_notes" placeholder="anything worth remembering about this client"></div>
+        <div><label for="o_name">Org name</label><input id="o_name" placeholder="Acme Corp"></div>
+        <div><label for="o_cname">Contact name</label><input id="o_cname" placeholder="Jane Doe"></div>
+        <div><label for="o_cemail">Contact email</label><input id="o_cemail" type="email" placeholder="jane@acme.com"></div>
+        <div><label for="o_cphone">Contact phone</label><input id="o_cphone" placeholder="+1 555 010 0100"></div>
+        <div><label for="o_bmemo">Billing memo (what you charge them)</label><input id="o_bmemo" placeholder="$150/mo identity protection"></div>
+        <div><label for="o_bcad">Billing cadence</label><select id="o_bcad"><option value="">Not set</option><option value="monthly">Monthly</option><option value="annual">Annual</option></select></div>
+        <div><label for="o_renew">Next renewal date</label><input id="o_renew" type="date"></div>
+        <div style="grid-column:span 2"><label for="o_notes">Notes</label><input id="o_notes" placeholder="anything worth remembering about this client"></div>
       </div>
       <button class="primary" onclick="saveOrg()">Save org</button>
       <button onclick="toggleOrgForm()">Cancel</button>
@@ -465,11 +482,12 @@
   </section>
 </main>
 <main id="view-license" class="hidden">
+  <p class="task-note">Check plan limits and activation for this installation.</p>
   <section class="panel">
     <h2>License</h2>
     <div id="lic_status" class="muted" style="font-size:.85rem;margin-bottom:14px">Loading…</div>
     <div class="formgrid">
-      <div style="grid-column:span 2"><label>License key</label><input id="lic_key" type="password" placeholder="paste your license key (IDPV-XXXX-XXXX-XXXX-XXXX) or the contents of an offline license file"><div class="muted" style="font-size:.76rem;margin-top:5px">Issued when you purchase at idpvault.com. Activation keys check in with license.keltech.ai; only your license key and this install id are ever sent - never your tenants or data. Air-gapped? <a href="https://idpvault.com/offline-license" target="_blank" rel="noopener">Create an offline license file</a> with your key and the install id below, then <a href="#" onclick="document.getElementById('lic_file').click();return false">upload it here</a> - it never phones home.<input id="lic_file" type="file" class="hidden" onchange="licFilePicked(this)"></div><div class="muted" style="font-size:.76rem;margin-top:5px">If paid features do not appear or are still grayed out after successfully installing a license, please hard refresh the page.</div></div>
+      <div style="grid-column:span 2"><label for="lic_key">License key</label><input id="lic_key" type="password" placeholder="paste your license key (IDPV-XXXX-XXXX-XXXX-XXXX) or the contents of an offline license file"><div class="muted" style="font-size:.76rem;margin-top:5px">Issued when you purchase at idpvault.com. Online activation sends your license key, installation ID and app version to license.keltech.ai. It does not send tenant data. Air-gapped? <a href="https://idpvault.com/offline-license" target="_blank" rel="noopener">Create an offline license file</a> with your key and the install id below, then <a href="#" onclick="document.getElementById('lic_file').click();return false">upload it here</a> - it never phones home.<input id="lic_file" type="file" class="hidden" onchange="licFilePicked(this)"></div><div class="muted" style="font-size:.76rem;margin-top:5px">If paid features do not appear or are still grayed out after successfully installing a license, please hard refresh the page.</div></div>
     </div>
     <button class="primary" onclick="installLicense()">Install license</button>
     <button id="lic_clear" class="hidden" onclick="clearLicense()">Remove license</button>
@@ -477,39 +495,40 @@
   </section>
 </main>
 <main id="view-settings" class="hidden">
+  <p class="task-note">System settings affect the whole installation. For one provider connection, use the tenant’s settings.</p>
   <section class="panel" id="ssopanel">
-    <h2 class="collapser" onclick="toggleSec('sec_sso',this)"><span class="chev">&#9656;</span>Single sign-on <span class="tipi" title="Let people sign in with your identity provider instead of an IdPVault password. Available on Business and MSP licenses.">ⓘ</span> <span class="seccount" id="cnt_sso"></span></h2>
+    <h2 class="collapser"><button type="button" aria-controls="sec_sso" aria-expanded="false" onclick="toggleSec('sec_sso',this)"><span class="chev" aria-hidden="true">&#9656;</span>Single sign-on <span class="tipi" title="Let people sign in with your identity provider instead of an IdPVault password. Available on Business and MSP licenses.">ⓘ</span> <span class="seccount" id="cnt_sso"></span></button></h2>
     <div id="sec_sso" class="hidden">
     <div class="setsec">
       <div><div class="sst">Protocol</div><div class="ssd">Pick how people sign in. The fields below change to match. Setting the mode to Required needs an active break-glass admin with MFA first - see <a href="#" onclick="_docKey='sso';location.hash='#/docs';return false">Single sign-on &amp; SCIM</a> in the docs.</div></div>
       <div class="formgrid">
-        <div><label>Protocol</label><select id="so_proto" onchange="ssoProtoSwitch()">
+        <div><label for="so_proto">Protocol</label><select id="so_proto" onchange="ssoProtoSwitch()">
           <option value="oidc">OpenID Connect</option>
           <option value="saml">SAML 2.0</option></select></div>
-        <div><label>Mode</label><select id="so_mode">
+        <div><label for="so_mode">Mode</label><select id="so_mode">
           <option value="off">Off</option>
           <option value="optional">Optional - SSO button plus password sign-in</option>
           <option value="required">Required - SSO only</option></select></div>
-        <div><label>Default role for new SSO users</label><select id="so_role"></select></div>
-        <div><label>Sign-in button label</label><input id="so_label" placeholder="Sign in with SSO"></div>
+        <div><label for="so_role">Default role for new SSO users</label><select id="so_role"></select></div>
+        <div><label for="so_label">Sign-in button label</label><input id="so_label" placeholder="Sign in with SSO"></div>
       </div>
 
       <div id="so_oidcfields">
         <div class="formgrid">
-          <div><label>Issuer URL</label><input id="so_issuer" placeholder="https://authentik.example.com/application/o/idpvault/"></div>
-          <div><label>Client ID</label><input id="so_client" autocomplete="off"></div>
-          <div><label>Client secret</label><input id="so_secret" type="password" autocomplete="new-password" placeholder="leave blank to keep the saved one"></div>
-          <div><label>Scopes</label><input id="so_scopes" placeholder="openid profile email"></div>
-          <div style="grid-column:span 2"><label>Redirect URI (paste this into your IdP)</label><input id="so_redirect" readonly></div>
+          <div><label for="so_issuer">Issuer URL</label><input id="so_issuer" placeholder="https://authentik.example.com/application/o/idpvault/"></div>
+          <div><label for="so_client">Client ID</label><input id="so_client" autocomplete="off"></div>
+          <div><label for="so_secret">Client secret</label><input id="so_secret" type="password" autocomplete="new-password" placeholder="leave blank to keep the saved one"></div>
+          <div><label for="so_scopes">Scopes</label><input id="so_scopes" placeholder="openid profile email"></div>
+          <div style="grid-column:span 2"><label for="so_redirect">Redirect URI (paste this into your IdP)</label><input id="so_redirect" readonly></div>
         </div>
       </div>
 
       <div id="so_samlfields" class="hidden">
         <div class="formgrid">
-          <div style="grid-column:span 2"><label>IdP metadata URL</label><input id="so_samlmeta" placeholder="https://authentik.example.com/api/v3/providers/saml/1/metadata/?download"><div class="muted" style="font-size:.76rem;margin-top:5px">The entity ID, sign-in endpoint and signing certificate are read from here when you save. Save again to pick up a rotated certificate.</div></div>
-          <div><label>IdP entity ID (read from metadata)</label><input id="so_samlent" readonly></div>
-          <div><label>Signing certificate</label><input id="so_samlcert" readonly></div>
-          <div style="grid-column:span 2"><label>Our metadata URL (import this at your IdP)</label><input id="so_samlsp" readonly></div>
+          <div style="grid-column:span 2"><label for="so_samlmeta">IdP metadata URL</label><input id="so_samlmeta" placeholder="https://authentik.example.com/api/v3/providers/saml/1/metadata/?download"><div class="muted" style="font-size:.76rem;margin-top:5px">The entity ID, sign-in endpoint and signing certificate are read from here when you save. Save again to pick up a rotated certificate.</div></div>
+          <div><label for="so_samlent">IdP entity ID (read from metadata)</label><input id="so_samlent" readonly></div>
+          <div><label for="so_samlcert">Signing certificate</label><input id="so_samlcert" readonly></div>
+          <div style="grid-column:span 2"><label for="so_samlsp">Our metadata URL (import this at your IdP)</label><input id="so_samlsp" readonly></div>
         </div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
@@ -523,15 +542,15 @@
     <div class="setsec">
       <div><div class="sst">SCIM provisioning</div><div class="ssd">Let your identity provider create, update and deactivate IdPVault accounts automatically. Deactivating in your directory disables the account here - it is never deleted, so the audit trail survives.</div></div>
       <div class="formgrid">
-        <div><label>SCIM base URL (paste this into your IdP)</label><input id="sc_base" readonly></div>
-        <div><label>Status</label><input id="sc_status" readonly></div>
+        <div><label for="sc_base">SCIM base URL (paste this into your IdP)</label><input id="sc_base" readonly></div>
+        <div><label for="sc_status">Status</label><input id="sc_status" readonly></div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
         <button class="primary" onclick="scimToken()">Generate bearer token</button>
         <button id="sc_toggle" onclick="scimToggle()">Enable SCIM</button>
       </div>
       <div id="sc_tokwrap" class="hidden" style="margin-top:10px">
-        <label>Bearer token - copy it now, it is never shown again</label>
+        <label for="sc_token">Bearer token - copy it now, it is never shown again</label>
         <input id="sc_token" readonly onclick="this.select()">
       </div>
       <p id="sc_err" class="muted" style="font-size:.8rem"></p>
@@ -545,75 +564,76 @@
   </section>
 
   <section class="panel">
-    <h2 class="collapser" onclick="toggleSec('sec_gen',this)"><span class="chev">&#9656;</span>General</h2>
+    <h2 class="collapser"><button type="button" aria-controls="sec_gen" aria-expanded="false" onclick="toggleSec('sec_gen',this)"><span class="chev" aria-hidden="true">&#9656;</span>General</button></h2>
     <div id="sec_gen" class="hidden">
     <div class="setsec">
       <div><div class="sst">Backup defaults</div><div class="ssd">Applied to new tenants - each tenant can override its own schedule and retention. Schedules run in the org timezone. Backups queue and run one at a time; same-tenant runs never overlap.</div></div>
       <div class="formgrid">
         <div><label>Default backup schedule</label><div id="sched_sd"></div></div>
         <div><label>Default Users &amp; Access schedule</label><div id="sched_si"></div></div>
-        <div><label>Default retention (snapshots)</label><input id="s_defkeep" type="number" placeholder="30"></div>
-        <div><label>Org timezone</label><select id="s_tz"></select></div>
+        <div><label for="s_defkeep">Default retention (snapshots)</label><input id="s_defkeep" type="number" placeholder="30"></div>
+        <div><label for="s_tz">Org timezone</label><select id="s_tz"></select></div>
       </div>
     </div>
     <div class="setsec">
       <div><div class="sst">Live State</div><div class="ssd">How often IdPVault compares live provider state against the latest backups - powers the Unbacked changes cards and the Live State panel on each tenant's Overview.</div></div>
       <div class="formgrid">
-        <div><label>Live view refresh interval (minutes, 0 = off) <span class="tipi" title="How often each tenant's live config is compared against its latest backup. Powers the Unbacked config changes card on the tenant Overview.">ⓘ</span></label><input id="s_statemin" type="number" placeholder="15"></div>
-        <div><label>Live State users cache (minutes) <span class="tipi" title="How long the live user directory stays cached before opening Users fetches fresh data from the provider. Refresh Users from provider always bypasses this cache. Also sets how often the Unbacked Users & Access changes card on the tenant Overview refreshes. Minimum 5.">ⓘ</span></label><input id="s_userscache" type="number" placeholder="60"></div>
-        <div><label>Okta rate-limit reserve % (headroom)</label><input id="s_reserve" type="number" placeholder="20"></div>
+        <div><label for="s_statemin">Live view refresh interval (minutes, 0 = off) <span class="tipi" title="How often each tenant's live config is compared against its latest backup. Powers the Unbacked config changes card on the tenant Overview.">ⓘ</span></label><input id="s_statemin" type="number" placeholder="15"></div>
+        <div><label for="s_userscache">Live State users cache (minutes) <span class="tipi" title="How long the live user directory stays cached before opening Users fetches fresh data from the provider. Refresh Users from provider always bypasses this cache. Also sets how often the Unbacked Users & Access changes card on the tenant Overview refreshes. Minimum 5.">ⓘ</span></label><input id="s_userscache" type="number" placeholder="60"></div>
+        <div><label for="s_reserve">Okta rate-limit reserve % (headroom)</label><input id="s_reserve" type="number" placeholder="20"></div>
       </div>
     </div>
     <div class="setsec">
       <div><div class="sst">Security &amp; login</div><div class="ssd">Sign-in protection for IdPVault app users, and extra gates on destructive actions.</div></div>
       <div class="formgrid">
-        <div><label>MFA trusted-device lifetime (days, 0 = always prompt)</label><input id="s_mfadays" type="number" placeholder="0"></div>
-        <div><label>Require a justification to apply a restore <span class="tipi" title="When on, every restore apply (config and Users &amp; Access) must include a justification - recorded in restore history and included in the Restores alert.">ⓘ</span></label><select id="s_reqnote"><option value="false">Off</option><option value="true">Required</option></select></div>
-        <div><label>Login: max failed attempts before lockout</label><input id="s_maxatt" type="number" placeholder="5"></div>
-        <div><label>Login: lockout duration (minutes)</label><input id="s_lockmin" type="number" placeholder="15"></div>
+        <div><label for="s_mfadays">MFA trusted-device lifetime (days, 0 = always prompt)</label><input id="s_mfadays" type="number" placeholder="0"></div>
+        <div><label for="s_reqnote">Require a justification to apply a restore <span class="tipi" title="When on, every restore apply (config and Users &amp; Access) must include a justification - recorded in restore history and included in the Restores alert.">ⓘ</span></label><select id="s_reqnote"><option value="false">Off</option><option value="true">Required</option></select></div>
+        <div><label for="s_maxatt">Login: max failed attempts before lockout</label><input id="s_maxatt" type="number" placeholder="5"></div>
+        <div><label for="s_lockmin">Login: lockout duration (minutes)</label><input id="s_lockmin" type="number" placeholder="15"></div>
       </div>
     </div>
     <div class="setsec">
       <div><div class="sst">Public URL &amp; host</div><div class="ssd">Set Public URL to your real address (behind a reverse proxy) - it is used for email links and HTTPS checks. Only enable Enforce host after confirming the URL works, otherwise you can lock yourself out.</div></div>
       <div class="formgrid">
-        <div style="grid-column:span 2"><label>Public URL (canonical)</label><input id="s_pub" placeholder="https://idpvault.example.com"></div>
-        <div><label>Enforce host (reject other Host headers)</label><select id="s_enforce"><option value="false">Disabled</option><option value="true">Enabled</option></select></div>
+        <div style="grid-column:span 2"><label for="s_pub">Public URL (canonical)</label><input id="s_pub" placeholder="https://idpvault.example.com"></div>
+        <div style="grid-column:span 2"><label for="s_trusted">Trusted proxy IPs or CIDRs</label><input id="s_trusted" type="text" maxlength="2048" autocomplete="off" spellcheck="false" disabled aria-describedby="s_trusted_hint" placeholder="192.0.2.10, 2001:db8::10"><div class="ssd" id="s_trusted_hint">Leave blank for direct IP:port access. To log the original client IP, enter only proxies you control, separated by commas. Each proxy must set or append X-Forwarded-For. This does not restrict who can connect.</div></div>
+        <div><label for="s_enforce">Enforce host (reject other Host headers)</label><select id="s_enforce"><option value="false">Disabled</option><option value="true">Enabled</option></select></div>
       </div>
     </div>
     <div class="setfoot"><button class="primary" onclick="saveSettings()">Save settings</button></div>
     </div>
   </section>
   <section class="panel">
-    <h2 class="collapser" onclick="toggleSec('sec_email',this)"><span class="chev">&#9656;</span>Email <span class="seccount" id="cnt_email"></span></h2>
+    <h2 class="collapser"><button type="button" aria-controls="sec_email" aria-expanded="false" onclick="toggleSec('sec_email',this)"><span class="chev" aria-hidden="true">&#9656;</span>Email <span class="seccount" id="cnt_email"></span></button></h2>
     <div id="sec_email" class="hidden">
     <div class="setsec">
       <div><div class="sst">SMTP server</div><div class="ssd">Optional - needed for app-user invites and email alerts. The password is encrypted at rest; leave the host blank to keep email off.</div></div>
       <div class="formgrid">
-        <div><label>Host</label><input id="s_host" placeholder="smtp.example.com"></div>
-        <div><label>Port</label><input id="s_port" type="number" value="587"></div>
-        <div><label>Encryption</label><select id="s_tls"><option value="starttls">STARTTLS</option><option value="ssl">SSL/TLS</option><option value="none">None</option></select></div>
-        <div><label>Username</label><input id="s_user"></div>
-        <div><label>Password</label><input id="s_pass" type="password" placeholder="leave blank to keep current"></div>
-        <div><label>From address</label><input id="s_from" placeholder="idpvault@example.com"></div>
+        <div><label for="s_host">Host</label><input id="s_host" placeholder="smtp.example.com"></div>
+        <div><label for="s_port">Port</label><input id="s_port" type="number" value="587"></div>
+        <div><label for="s_tls">Encryption</label><select id="s_tls"><option value="starttls">STARTTLS</option><option value="ssl">SSL/TLS</option><option value="none">None</option></select></div>
+        <div><label for="s_user">Username</label><input id="s_user"></div>
+        <div><label for="s_pass">Password</label><input id="s_pass" type="password" placeholder="leave blank to keep current"></div>
+        <div><label for="s_from">From address</label><input id="s_from" placeholder="idpvault@example.com"></div>
       </div>
     </div>
     <div class="setfoot">
       <button class="primary" onclick="saveSettings()">Save settings</button>
       <span class="spacer"></span>
-      <input id="s_testto" placeholder="you@example.com" style="width:220px">
+      <input id="s_testto" aria-label="Test email recipient" placeholder="you@example.com" style="width:220px">
       <button onclick="testEmail()">Send test email</button>
     </div>
     </div>
   </section>
   <section class="panel">
-    <h2 class="collapser" onclick="toggleSec('sec_alerts',this)"><span class="chev">&#9656;</span>Alerts <span class="seccount" id="cnt_alerts"></span></h2>
+    <h2 class="collapser"><button type="button" aria-controls="sec_alerts" aria-expanded="false" onclick="toggleSec('sec_alerts',this)"><span class="chev" aria-hidden="true">&#9656;</span>Alerts <span class="seccount" id="cnt_alerts"></span></button></h2>
     <div id="sec_alerts" class="hidden">
     <div class="setsec">
       <div><div class="sst">Delivery</div><div class="ssd">Alerts fire automatically on configuration drift, Users &amp; Access changes, backup failures, and restores. They post to a webhook (Slack, Mattermost, Discord, or ntfy) and, when SMTP is configured, also email all admins. The overdue watchdog alerts when a scheduled backup has not completed within the window below.</div></div>
       <div class="formgrid">
-        <div style="grid-column:span 2"><label>Alert webhook URL</label><input id="s_webhook" placeholder="https://mattermost.example.com/hooks/… or https://ntfy.example.com/idpvault"></div>
-        <div><label>Webhook format</label><select id="s_webhookfmt"><option value="auto">Auto-detect</option><option value="slack">Slack / Mattermost / Discord</option><option value="ntfy">ntfy</option></select></div>
-        <div><label>Alert if backup older than (hours)</label><input id="s_stale" type="number" placeholder="26"></div>
+        <div style="grid-column:span 2"><label for="s_webhook">Alert webhook URL</label><input id="s_webhook" placeholder="https://mattermost.example.com/hooks/… or https://ntfy.example.com/idpvault"></div>
+        <div><label for="s_webhookfmt">Webhook format</label><select id="s_webhookfmt"><option value="auto">Auto-detect</option><option value="slack">Slack / Mattermost / Discord</option><option value="ntfy">ntfy</option></select></div>
+        <div><label for="s_stale">Backup age limit (hours)</label><input id="s_stale" type="number" min="1" placeholder="Use schedule" aria-describedby="stale_hint"><p id="stale_hint" class="muted">Leave blank to allow two hours after the next scheduled run. A value overrides the schedule for stale alerts.</p></div>
       </div>
     </div>
     <div class="setsec">
@@ -635,78 +655,82 @@
 </main>
 </div>
 </div>
-<div id="usermodal" class="modal hidden">
+<dialog id="usermodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="um_title">
   <div class="box" style="width:520px">
     <h2 id="um_title">Edit user</h2>
     <div class="formgrid">
-      <div><label>First name</label><input id="um_first" autocomplete="off"></div>
-      <div><label>Last name</label><input id="um_last" autocomplete="off"></div>
-      <div style="grid-column:span 2"><label>Email <span class="muted" style="font-size:.76rem">(they can sign in with this)</span></label><input id="um_email" type="email" autocomplete="off"></div>
-      <div id="um_rolerow"><label>Role</label><select id="um_role" onchange="umRoleChange()"></select></div>
-      <div id="um_orgrow" class="hidden"><label>Client org</label><select id="um_org"></select></div>
+      <div><label for="um_first">First name</label><input id="um_first" autocomplete="off"></div>
+      <div><label for="um_last">Last name</label><input id="um_last" autocomplete="off"></div>
+      <div style="grid-column:span 2"><label for="um_email">Email <span class="muted" style="font-size:.76rem">(they can sign in with this)</span></label><input id="um_email" type="email" autocomplete="off"></div>
+      <div id="um_rolerow"><label for="um_role">Role</label><select id="um_role" onchange="umRoleChange()"></select></div>
+      <div id="um_orgrow" class="hidden"><label for="um_org">Client org</label><select id="um_org"></select></div>
     </div>
     <label class="cbrow" style="margin-top:12px"><input id="um_ext" type="checkbox"> Client user (external)
       <span class="muted" style="font-size:.76rem">- not in your directory, so password sign-in stays available when SSO is Required</span></label>
     <label class="cbrow hidden" id="um_bgrow" style="margin-top:8px"><input id="um_bg" type="checkbox"> Break-glass account
       <span class="muted" style="font-size:.76rem">- keeps password sign-in when SSO is Required. Needs MFA on the account.</span></label>
     <p id="um_err" class="muted" style="font-size:.8rem;margin-top:10px"></p>
-    <div style="margin-top:16px;text-align:right"><button onclick="closeUserModal()">Cancel</button> <button class="primary" onclick="saveUserModal()">Save changes</button></div>
+    <div style="margin-top:16px;text-align:right"><button data-dismiss onclick="closeUserModal()">Cancel</button> <button class="primary" onclick="saveUserModal()">Save changes</button></div>
   </div>
-</div>
-<div id="confirmdelmodal" class="modal hidden">
+</dialog>
+<dialog id="confirmdelmodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirmdelmodal-title">
   <div class="box" style="width:460px">
-    <h2 style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Confirm deletion</h2>
+    <h2 id="confirmdelmodal-title" tabindex="-1" autofocus style="color:var(--dim);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Confirm deletion</h2>
     <p id="cdm_msg" class="muted" style="font-size:.85rem;margin-bottom:14px"></p>
-    <div><span class="lbl">Enter your password to confirm</span><input id="cdm_pw" type="password" autocomplete="current-password"></div>
-    <div style="margin-top:16px;text-align:right"><button onclick="closeConfirmDel()">Cancel</button> <button class="del" onclick="confirmDelGo()">Delete permanently</button></div>
+    <div><label for="cdm_pw" class="lbl">Enter your password to confirm</label><input id="cdm_pw" type="password" autocomplete="current-password"></div>
+    <div style="margin-top:16px;text-align:right"><button data-dismiss onclick="closeConfirmDel()">Cancel</button> <button class="del" onclick="confirmDelGo()">Delete permanently</button></div>
   </div>
-</div>
-<div id="fulldrmodal" class="modal hidden">
+</dialog>
+<dialog id="fulldrmodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fulldrmodal-title">
   <div class="box" style="width:560px">
-    <h2 style="color:var(--red);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Full-DR restore - replace the database</h2>
+    <h2 id="fulldrmodal-title" tabindex="-1" autofocus style="color:var(--red);text-transform:uppercase;letter-spacing:1px;font-size:.95rem;margin-bottom:8px">Full-DR restore - replace the database</h2>
     <div id="fd_preflight" class="muted" style="font-size:.85rem;margin-bottom:12px">Checking the target database…</div>
     <div id="fd_form" class="hidden">
       <p class="muted" style="font-size:.85rem;margin-bottom:10px">This REPLACES everything in the target database with this snapshot's dump. Changes made since the snapshot are lost, every session is invalidated, and Authentik must be restarted afterward. The apply is atomic: if anything fails, it rolls back and nothing changes. A rescue dump of the current database is saved first.</p>
-      <div><span class="lbl">Why are you doing this? (recorded in restore history)</span><input id="fd_note" type="text" maxlength="500" placeholder="justification"></div>
-      <div style="margin-top:10px"><span class="lbl">Type the tenant slug to confirm: <code id="fd_slug" style="user-select:all;text-transform:none"></code></span><input id="fd_confirm" type="text" autocomplete="off" spellcheck="false" placeholder="tenant slug"></div>
-      <div style="margin-top:10px"><span class="lbl">Enter your password to confirm</span><input id="fd_pw" type="password" autocomplete="current-password"></div>
+      <div><label for="fd_note" class="lbl">Why are you doing this? (recorded in restore history)</label><input id="fd_note" type="text" maxlength="500" placeholder="justification"></div>
+      <div style="margin-top:10px"><label for="fd_confirm" class="lbl">Type the tenant slug to confirm: <code id="fd_slug" style="user-select:all;text-transform:none"></code></label><input id="fd_confirm" type="text" autocomplete="off" spellcheck="false" placeholder="tenant slug"></div>
+      <div style="margin-top:10px"><label for="fd_pw" class="lbl">Enter your password to confirm</label><input id="fd_pw" type="password" autocomplete="current-password"></div>
       <label class="muted" style="display:block;font-size:.8rem;margin-top:10px"><input type="checkbox" id="fd_skiprescue"> Skip the rescue dump - ONLY if the current database is broken and cannot be dumped. Its contents will be unrecoverable.</label>
     </div>
     <div id="fd_status" class="muted" style="font-size:.85rem;margin-top:10px"></div>
-    <div style="margin-top:16px;text-align:right"><button id="fd_cancelbtn" onclick="closeFulldr()">Cancel</button> <button id="fd_applybtn" class="del hidden" onclick="fulldrApply()">Replace database</button></div>
+    <div style="margin-top:16px;text-align:right"><button data-dismiss id="fd_cancelbtn" onclick="closeFulldr()">Cancel</button> <button id="fd_applybtn" class="del hidden" onclick="fulldrApply()">Replace database</button></div>
   </div>
-</div>
-<div id="tfmodal" class="modal hidden">
+</dialog>
+<dialog id="tfmodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="tfmodal-title">
   <div class="box" style="width:680px">
-    <h2>Terraform</h2>
+    <h2 id="tfmodal-title" tabindex="-1" autofocus>Terraform</h2>
     <div id="tf_meta" class="muted" style="font-size:.85rem;margin-bottom:8px"></div>
     <pre id="tf_hcl" style="user-select:text"></pre>
     <div id="tf_notes" class="muted" style="font-size:.78rem;margin-top:8px"></div>
     <div style="margin-top:16px;text-align:right">
-      <button onclick="closeTf()">Close</button>
+      <button data-dismiss onclick="closeTf()">Close</button>
       <button onclick="tfCopy()">Copy</button>
       <button class="primary" onclick="tfDownload()">Download .tf</button>
     </div>
   </div>
-</div>
-<div id="tfbundlemodal" class="modal hidden">
+</dialog>
+<dialog id="tfbundlemodal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="tfbundlemodal-title">
   <div class="box" style="width:520px">
-    <h2>Export Terraform</h2>
+    <h2 id="tfbundlemodal-title" tabindex="-1" autofocus>Export Terraform</h2>
     <p class="muted" style="font-size:.85rem;margin-bottom:10px">Generates HCL for the official Terraform provider from this backup: one .tf file per selected type, plus provider setup, variables for every secret (secret values are never written), import blocks, and a coverage README.</p>
     <div id="tfb_types" style="max-height:300px;overflow:auto"></div>
     <div id="tfb_status" class="muted" style="font-size:.85rem;margin-top:10px"></div>
-    <div style="margin-top:16px;text-align:right"><button onclick="closeTfBundle()">Cancel</button> <button class="primary" id="tfb_go" onclick="tfBundleGo()">Export zip</button></div>
+    <div style="margin-top:16px;text-align:right"><button data-dismiss onclick="closeTfBundle()">Cancel</button> <button class="primary" id="tfb_go" onclick="tfBundleGo()">Export zip</button></div>
   </div>
-</div>
-<div id="toast" class="hidden"></div>
+</dialog>
+<div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 <script src="/vendor/vchart.min.js"></script>
 <script src="/js/core.js?v=build"></script>
+<script src="/js/navigation.js?v=build"></script>
 <script src="/js/router.js?v=build"></script>
 <script src="/js/pages/fleet.js?v=build"></script>
 <script src="/js/pages/tenant.js?v=build"></script>
 <script src="/js/pages/admin.js?v=build"></script>
 <script>
 /* bootstrap - runs after all modules above are loaded */
+document.getElementById('su_pass2').addEventListener('keydown', e => {
+  if(e.key==='Enter' && !e.isComposing && !e.repeat){ e.preventDefault(); doSetup(); }
+});
 document.getElementById('l_pass').addEventListener('keydown', e => { if(e.key==='Enter') doLogin(); });
 document.getElementById('cdm_pw').addEventListener('keydown', e => { if(e.key==='Enter') confirmDelGo(); });
 boot();

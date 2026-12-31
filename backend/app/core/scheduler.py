@@ -37,9 +37,36 @@ def org_timezone() -> str:
         return "UTC"
 
 
+def _calendar_cron(expr: str) -> str:
+    """Translate standard cron weekdays (0/7 Sunday) to APScheduler names.
+    Existing picker values remain unchanged in storage. Preserve named fields.
+    """
+    import re
+    fields = expr.split()
+    if len(fields) != 5 or fields[4] == "*":
+        return expr
+    names = ("sun", "mon", "tue", "wed", "thu", "fri", "sat", "sun")
+    days = []
+    for part in fields[4].split(","):
+        match = re.fullmatch(r"(\*|[0-7])(?:-([0-7]))?(?:/([1-7]))?", part)
+        if not match:
+            if not re.fullmatch(r"[a-zA-Z]{3}(?:-[a-zA-Z]{3})?", part):
+                raise ValueError("Invalid cron weekday")
+            days.append(part)
+            continue
+        start, end, step = match.groups()
+        first = 0 if start == "*" else int(start)
+        last = int(end) if end else (6 if start == "*" or step else first)
+        if last < first or (start == "*" and end):
+            raise ValueError("Invalid cron weekday range")
+        days.extend(names[i] for i in range(first, last + 1, int(step or 1)))
+    fields[4] = ",".join(dict.fromkeys(days))
+    return " ".join(fields)
+
+
 def cron_trigger(expr: str) -> CronTrigger:
     """Cron trigger evaluated in the org timezone (DST-correct)."""
-    return CronTrigger.from_crontab(expr, timezone=org_timezone())
+    return CronTrigger.from_crontab(_calendar_cron(expr), timezone=org_timezone())
 
 
 def reconcile_snapshot_rows() -> None:
@@ -102,7 +129,7 @@ def run_backup(tenant_id: int, trigger: str = "scheduled", job_id: int | None = 
     """Full backup pass for one tenant. Called by cron or the API.
     Always records a BackupRun row (ok or failed); emits Event rows on drift."""
     from app.core import crypto, storage
-    from app.core.diff import diff_exports
+    from app.core.diff import comparison_exclusions, diff_exports
     from app.core.events import extract_events
     from app.models.db import BackupRun, SessionLocal, Snapshot, Tenant
     from app.providers import get_adapter
@@ -164,8 +191,14 @@ def run_backup(tenant_id: int, trigger: str = "scheduled", job_id: int | None = 
             prev = storage.list_snapshots(t.slug)
             drift = None
             if len(prev) >= 2:
-                old = storage.read_snapshot(t.slug, prev[-2], data_key)
-                drift = diff_exports(old, export) or None
+                try:
+                    old = storage.read_for_diff(t.slug, prev[-2], data_key)
+                    manifest["comparison_excluded"] = sorted(comparison_exclusions(old, export))
+                    drift = diff_exports(old, export) or None
+                except storage.CoverageError:
+                    log.warning("Backup saved; previous coverage unknown tenant=%s", t.slug)
+                    manifest["comparison_unknown"] = True
+                    storage.update_manifest(t.slug, manifest["timestamp"], {"comparison_unknown": True})
 
             if drift:
                 for ev in extract_events(t.id, manifest["timestamp"], drift):
@@ -190,7 +223,9 @@ def run_backup(tenant_id: int, trigger: str = "scheduled", job_id: int | None = 
                 log.debug("post-backup live-state refresh failed", exc_info=True)
             from app.core.alerts import alert_backup_completed
             alert_backup_completed(t.name, manifest["timestamp"],
-                                   sum(manifest["counts"].values()), drift)
+                                   sum(manifest["counts"].values()), drift,
+                                   excluded=manifest.get("comparison_excluded") or manifest.get("unavailable"),
+                                   unknown=manifest.get("comparison_unknown"), first=len(prev) < 2)
             return {"manifest": manifest, "drift": drift}
         except Exception as e:
             db.rollback()
@@ -205,6 +240,29 @@ def run_backup(tenant_id: int, trigger: str = "scheduled", job_id: int | None = 
             raise
 
 
+def backup_overdue(cron, last_at, now, hours=None, tz="UTC"):
+    """Use the explicit age limit, otherwise the next scheduled run plus grace."""
+    from datetime import timedelta, timezone
+    if not cron:
+        return False
+    if not last_at:
+        return True
+    if not last_at.tzinfo:
+        last_at = last_at.replace(tzinfo=timezone.utc)
+    try:
+        limit = int(hours or 0)
+    except (ValueError, TypeError):
+        limit = 0
+    if limit > 0:
+        return now > last_at + timedelta(hours=limit)
+    try:
+        trigger = CronTrigger.from_crontab(_calendar_cron(cron), timezone=tz)
+        due = trigger.get_next_fire_time(None, last_at + timedelta(seconds=1))
+    except (ValueError, TypeError):
+        return True
+    return not due or now > due.astimezone(timezone.utc) + timedelta(hours=2)
+
+
 def health_check() -> None:
     # Daily self-health: alert if a scheduled tenant has no recent successful backup.
     from datetime import datetime, timezone
@@ -212,15 +270,13 @@ def health_check() -> None:
     from app.models.db import BackupRun, SessionLocal, Setting, Tenant
     with SessionLocal() as db:
         row = db.get(Setting, "general")
-        try:
-            max_h = int((row.value.get("stale_backup_hours") if row else None) or 26)
-        except (TypeError, ValueError):
-            max_h = 26
+        max_h = row.value.get("stale_backup_hours") if row else None
+        zone = org_timezone()
         now = datetime.now(timezone.utc)
         for t in db.query(Tenant).filter(Tenant.schedule_cron.isnot(None)).all():
             q = db.query(BackupRun).filter(BackupRun.tenant_id == t.id, BackupRun.status == "ok")
             last = q.order_by(BackupRun.id.desc()).first()
             age_h = (now - last.at).total_seconds() / 3600 if last else 1000000.0
-            if age_h > max_h:
+            if backup_overdue(t.schedule_cron, last.at if last else None, now, max_h, zone):
                 log.warning("stale backup tenant=%s age=%.0fh", t.slug, age_h)
                 alert_stale(t.name, age_h)

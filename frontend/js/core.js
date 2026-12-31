@@ -2,8 +2,8 @@
    Split from index.html (v1.2 Phase 1a). Load order: core -> router -> pages/{fleet,tenant,admin} -> inline bootstrap in index.html. */
 const api = (p, opts={}) => fetch('/api/v1'+p, {headers:{'Content-Type':'application/json'},...opts})
   .then(async r => {
-    if(r.status === 401 && !p.startsWith('/auth/')){ showLogin(); throw new Error('session expired'); }
-    if(!r.ok){ const b = await r.json().catch(()=>({})); throw new Error(b.detail || r.status); }
+    if(r.status === 401 && !p.startsWith('/auth/')){ showLogin(); throw Object.assign(new Error('session expired'),{status:401}); }
+    if(!r.ok){ const b = await r.json().catch(()=>({})); throw Object.assign(new Error(b?.detail || r.status),{status:r.status}); }
     return r.json();
   });
 
@@ -54,12 +54,19 @@ function skelRows(cols, n=3){
 
 const TIPI = '<span class="tipi">ⓘ</span>';   // visible tooltip marker; inherits the parent's title
 function esc(s){ return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-function v(id){ return document.getElementById(id).value.trim(); }
+function v(id){
+  const field = document.getElementById(id);
+  // A local password is an exact string, including leading and trailing spaces.
+  if (['su_pass','su_pass2','l_pass','i_pass','i_pass2','pf_cur','pf_new','u_pw','cdm_pw','fd_pw','jm_pass'].includes(id)) return field.value;
+  return field.value.trim();
+}
 function toast(msg, err=false){
   const t = document.getElementById('toast');
+  t.setAttribute('role',err ? 'alert' : 'status');
+  t.setAttribute('aria-live',err ? 'assertive' : 'polite');
   t.textContent = msg; t.className = err ? 'err' : '';
   t.classList.remove('hidden');
-  clearTimeout(t._h); t._h = setTimeout(()=>t.classList.add('hidden'), 7000);
+  clearTimeout(t._h); t._h = setTimeout(()=>{ t.textContent=''; }, 7000);
 }
 
 
@@ -106,7 +113,7 @@ async function openProfile(){
   document.getElementById('pf_email').value = me.email || '';
   document.getElementById('pf_tf').value = me.time_format || 'auto';
   document.getElementById('pf_cur').value=''; document.getElementById('pf_new').value='';
-  document.getElementById('profilemodal').classList.remove('hidden');
+  showDialog('profilemodal');
   renderMfa();
 }
 async function changePassword(){
@@ -155,10 +162,33 @@ async function boot(){
   const inviteTok = (location.hash.match(/invite=([\w-]+)/)||[])[1];
   if(inviteTok){ showInvite(); return; }
   try { const st = await api('/auth/status'); if(st.needs_setup){ showSetup(); return; } } catch {}
-  try { me = await api('/auth/me'); showApp(); }
-  catch { showLogin(); }
+  try {
+    me = await api('/auth/me');
+    if(!me?.username) throw new Error('Missing account');
+  } catch(e) {
+    if(e?.status===401 || e?.status===403) return showLogin();
+    return startupError('Could not verify your account.');
+  }
+  return showApp();
+}
+function startupError(message){
+  document.getElementById('loginview').classList.add('hidden');
+  document.getElementById('appview').classList.add('hidden');
+  const card=document.createElement('main');
+  card.className='logincard';
+  const note=document.createElement('p');
+  note.setAttribute('role','alert');
+  note.textContent=message+' Retry to reopen this page.';
+  const retry=document.createElement('button');
+  retry.className='primary'; retry.textContent='Retry';
+  retry.onclick=()=>{ retry.disabled=true; location.reload(); };
+  card.append(note,retry);
+  document.body.prepend(card);
+  retry.focus();
 }
 function showLogin(){
+  me=null;
+  try { sessionStorage.removeItem(reloadKey); } catch {}
   document.getElementById('appview').classList.add('hidden');
   document.getElementById('loginview').classList.remove('hidden');
   document.getElementById('invitecard').classList.add('hidden');
@@ -228,9 +258,18 @@ async function acceptInvite(){
     toast('Password set - sign in to continue.');
   } catch(e){ document.getElementById('i_err').textContent = e.message; }
 }
-async function doLogout(){ try{ await api('/auth/logout', {method:'POST'}); }catch{} location.reload(); }
+async function doLogout(){ me=null; try{ await api('/auth/logout', {method:'POST'}); }catch{} location.reload(); }
 
 async function showApp(){
+  // Do not mount a default route or start pollers on an unknown tenant list.
+  try {
+    const visible=await api('/tenants');
+    if(!Array.isArray(visible)) throw new Error('Invalid tenant list');
+    _tenants=visible;
+  } catch(e) {
+    if(e?.status===401) return; // API client already opened sign-in.
+    return startupError('Could not load your tenants.');
+  }
   document.getElementById('loginview').classList.add('hidden');
   document.getElementById('appview').classList.remove('hidden');
   document.getElementById('whoami').textContent = me.username;
@@ -244,8 +283,6 @@ async function showApp(){
   health(); setInterval(health, 30000);
   startJobsPoll();
   setInterval(()=>{ const fv = document.getElementById('view-fleet'); if(fv && !fv.classList.contains('hidden')) loadDashboard(); }, 60000);
-  // the router needs the visible-tenant list before it can render the nav or pick a landing page
-  try { _tenants = await api('/tenants'); } catch { _tenants = []; }
   initRouter();
 }
 /* ---------- health ---------- */
@@ -277,7 +314,7 @@ function cronLabel(cron){
   if(!cron) return 'not scheduled';
   let m;
   if((m = cron.match(/^(\d{1,2}) (\d{1,2}) \* \* \*$/))) return 'Daily - ' + timeLabel(+m[2], +m[1]);
-  if((m = cron.match(/^(\d{1,2}) (\d{1,2}) \* \* (\d)$/))) return 'Weekly - ' + SCHED_DAYS[+m[3]] + ' ' + timeLabel(+m[2], +m[1]);
+  if((m = cron.match(/^(\d{1,2}) (\d{1,2}) \* \* (\d)$/))) return 'Weekly - ' + SCHED_DAYS[+m[3] % 7] + ' ' + timeLabel(+m[2], +m[1]);
   if((m = cron.match(/^(\d{1,2}) (\d{1,2}) (\d{1,2}) \* \*$/))) return 'Monthly - day ' + m[3] + ', ' + timeLabel(+m[2], +m[1]);
   return cron;
 }
@@ -296,15 +333,16 @@ function initSchedPickers(){
   const timeOpts = Array.from({length:48},(_,i)=>{const h=Math.floor(i/2),m=(i%2)*30;return `<option value="${h}:${m}">${timeLabel(h,m)}</option>`;}).join('');
   ['fs','fi','sd','si'].forEach(p=>{
     const host = document.getElementById('sched_'+p); if(!host) return;
+    const schedule = {fs:'Backup', fi:'Users and Access', sd:'Default backup', si:'Default Users and Access'}[p];
     const prev = host.dataset.ready ? schedGet(p) : undefined;
     host.innerHTML = `<div style="display:flex;gap:6px;flex-wrap:wrap">
-      <select id="${p}_freq" onchange="schedToggle('${p}')" style="width:auto"><option value="">Disabled</option>
+      <select id="${p}_freq" aria-label="${schedule} frequency" onchange="schedToggle('${p}')" style="width:auto"><option value="">Disabled</option>
         <option value="daily">Daily</option><option value="weekly">Weekly</option>
         <option value="monthly">Monthly</option><option value="cron">Custom (cron)</option></select>
-      <select id="${p}_dow" class="hidden" style="width:auto">${SCHED_DAYS.map((d,i)=>`<option value="${i}">${d}</option>`).join('')}</select>
-      <select id="${p}_dom" class="hidden" style="width:auto">${Array.from({length:28},(_,i)=>`<option value="${i+1}">Day ${i+1}</option>`).join('')}</select>
-      <select id="${p}_time" class="hidden" style="width:auto">${timeOpts}</select>
-      <input id="${p}_cron" class="hidden" placeholder="0 3 * * *" style="width:110px"><span id="${p}_croninfo" class="tipi hidden" title="Standard 5-field cron, evaluated in the org timezone">ⓘ</span></div>`;
+      <select id="${p}_dow" aria-label="${schedule} weekday" class="hidden" style="width:auto">${SCHED_DAYS.map((d,i)=>`<option value="${i}">${d}</option>`).join('')}</select>
+      <select id="${p}_dom" aria-label="${schedule} day of month" class="hidden" style="width:auto">${Array.from({length:28},(_,i)=>`<option value="${i+1}">Day ${i+1}</option>`).join('')}</select>
+      <select id="${p}_time" aria-label="${schedule} time" class="hidden" style="width:auto">${timeOpts}</select>
+      <input id="${p}_cron" aria-label="${schedule} cron expression" class="hidden" placeholder="0 3 * * *" style="width:110px"><span id="${p}_croninfo" class="tipi hidden" title="Standard 5-field cron, evaluated in the org timezone">ⓘ</span></div>`;
     host.dataset.ready = '1';
     if(prev !== undefined) schedSet(p, prev);
   });
@@ -323,7 +361,7 @@ function schedSet(p, cron){
   let f='', h=3, m=0, mt;
   if(cron){
     if((mt=cron.match(/^(\d{1,2}) (\d{1,2}) \* \* \*$/)))      { f='daily';   m=+mt[1]; h=+mt[2]; }
-    else if((mt=cron.match(/^(\d{1,2}) (\d{1,2}) \* \* (\d)$/))){ f='weekly';  m=+mt[1]; h=+mt[2]; el('_dow').value=mt[3]; }
+    else if((mt=cron.match(/^(\d{1,2}) (\d{1,2}) \* \* (\d)$/))){ f='weekly';  m=+mt[1]; h=+mt[2]; el('_dow').value=String(+mt[3] % 7); }
     else if((mt=cron.match(/^(\d{1,2}) (\d{1,2}) (\d{1,2}) \* \*$/))){ f='monthly'; m=+mt[1]; h=+mt[2]; el('_dom').value=mt[3]; }
     else f='cron';
     if(f!=='cron' && m!==0 && m!==30) f='cron';        // odd minutes: show as raw cron
@@ -502,5 +540,43 @@ async function waitForJob(jobId, onTick){
     if(j.status === 'ok') return j;
     if(j.status === 'failed') throw new Error(j.error || 'job failed');
     await new Promise(r => setTimeout(r, 2500));
+  }
+}
+
+function prefersReducedMotion(){
+  return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
+
+// Route Escape through the same cancellation and context cleanup as the button.
+function showDialog(id){
+  const dialog = document.getElementById(id);
+  dialog.classList.remove('hidden');
+  if (!dialog.showModal || dialog.open) return;
+  dialog.oncancel = e => {
+    e.preventDefault();
+    dialog.querySelector('[data-dismiss]').click();
+  };
+  dialog.onkeydown = e => {
+    if (e.key !== 'Tab') return;
+    const nodes = [...dialog.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')]
+      .filter(node => node.tabIndex >= 0 && !node.matches(':disabled') && node.getClientRects().length);
+    const first = nodes[0], last = nodes[nodes.length-1];
+    if (!first || !nodes.includes(document.activeElement) ||
+        document.activeElement === (e.shiftKey ? first : last)){
+      e.preventDefault();
+      (e.shiftKey ? last : first)?.focus();
+    }
+  };
+  dialog.showModal();
+  const toastNode = document.getElementById('toast');
+  if (toastNode) dialog.append(toastNode);
+}
+function hideDialog(id){
+  const dialog = document.getElementById(id);
+  if (dialog.open) dialog.close();
+  dialog.classList.add('hidden');
+  const toastNode = document.getElementById('toast');
+  if (toastNode && dialog.contains(toastNode)){
+    (document.querySelector('dialog:modal') || document.body).append(toastNode);
   }
 }

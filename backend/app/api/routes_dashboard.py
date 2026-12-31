@@ -24,6 +24,11 @@ def summary(request: Request) -> dict:
     with SessionLocal() as db:
         vis = visible_tenant_ids(db, request.state.user)   # None = unrestricted
         tenants = [t for t in db.query(Tenant).all() if vis is None or t.id in vis]
+        from app.core.scheduler import backup_overdue, org_timezone
+        from app.models.db import Setting
+        settings = db.get(Setting, "general")
+        limit = settings.value.get("stale_backup_hours") if settings else None
+        zone = org_timezone()
         out["coverage"]["total"] = len(tenants)
         evq = db.query(Event).filter(Event.at >= now - timedelta(days=7))
         if vis is not None:
@@ -40,9 +45,24 @@ def summary(request: Request) -> dict:
                 IdentitySnapshot.tenant_id == t.id,
                 IdentitySnapshot.status == "ok").all())   # storage covers BOTH backup types
             out["storage_bytes"] += storage
-            healthy = bool(last and last.status == "ok" and
-                           last.at >= now - timedelta(hours=26))
-            if healthy or (last and last.status == "ok" and not t.schedule_cron):
+            health = "missing"
+            if last and last.status != "ok":
+                health = "failed"
+            elif last:
+                try:
+                    manifest = _st.read_manifest(t.slug, last.ts)
+                    partial = _st.coverage(manifest)
+                    if not partial:
+                        _st.manifest_counts(manifest)
+                    if partial:
+                        health = "partial"
+                    elif backup_overdue(t.schedule_cron, last.at, now, limit, zone):
+                        health = "overdue"
+                    else:
+                        health = "scheduled" if t.schedule_cron else "manual"
+                except (ValueError, OSError, TypeError):
+                    health = "unknown"
+            if health in ("scheduled", "manual"):
                 out["coverage"]["ok"] += 1
             unbacked = None
             if last and last.status == "ok":
@@ -55,7 +75,7 @@ def summary(request: Request) -> dict:
                     unbacked = None
             out["tenants"].append({
                 "id": t.id, "name": t.name, "slug": t.slug, "provider": t.provider,
-                "schedule_cron": t.schedule_cron,
+                "schedule_cron": t.schedule_cron, "backup_health": health,
                 "last_run": {"ts": last.ts, "status": last.status, "error": last.error,
                              "at": last.at.isoformat()} if last else None,
                 "snapshot_count": snap_count, "storage_bytes": storage,

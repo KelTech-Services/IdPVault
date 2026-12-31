@@ -35,15 +35,31 @@ def normalize(obj: dict) -> dict:
 
 def _index(objs: list[dict]) -> dict:
     out = {}
+    if isinstance(objs, dict):
+        objs = [objs]
     for o in objs:
         key = str(o.get("id") or o.get("pk") or o.get("client_id") or o.get("slug") or json.dumps(o, sort_keys=True))
         out[key] = o
     return out
 
 
+def comparison_exclusions(old: dict, new: dict) -> set:
+    """A partial read only proves membership for collections actually returned."""
+    excluded = set()
+    for side, other in ((old, new), (new, old)):
+        refused = side.get("_unavailable") or {}
+        if refused:
+            excluded.update(refused)
+            excluded.update(k for k in other if k not in side and not k.startswith("_"))
+    return excluded
+
+
 def diff_exports(old: dict, new: dict) -> dict:
     result: dict = {}
+    excluded = comparison_exclusions(old, new)
     for rtype in sorted(set(old) | set(new)):
+        if rtype.startswith("_") or rtype in excluded:
+            continue
         a, b = _index(old.get(rtype, [])), _index(new.get(rtype, []))
         added = [b[k] for k in b.keys() - a.keys()]
         removed = [a[k] for k in a.keys() - b.keys()]

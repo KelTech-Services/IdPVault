@@ -522,7 +522,27 @@ def _emit_attr_value(value, meta, ref_index, provider, attr, indent=1):
     return _render(value, indent)
 
 
-def _emit_blocks(schema, flat, consumed, ref_index, provider):
+def _sensitive_input(name, value, meta, depth=0):
+    """Conservatively lift a whole compound input when it carries secret keys."""
+    if depth >= 24 or meta.get("sensitive") or _SECRET_RE.search(_camel_to_snake(name)):
+        return True
+    if re.search(r"(^|_)(access_token|refresh_token|api_token|bearer_token|token|passphrase)$",
+                 _camel_to_snake(name), re.I):
+        return True
+    if isinstance(value, dict):
+        return any(_sensitive_input(str(k), v, {}, depth + 1) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_sensitive_input("", v, {}, depth + 1) for v in value)
+    if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
+        try:
+            parsed = json.loads(value)
+        except (ValueError, RecursionError):
+            return True
+        return _sensitive_input("", parsed, {}, depth + 1)
+    return False
+
+
+def _emit_blocks(schema, flat, consumed, ref_index, provider, label, variables):
     """Emit nested blocks (attribute_statements, groups_claim, auth0 client
     blocks...) validated against the schema's block specs. Source values are
     dicts or lists of dicts under the block's (snake_case) name."""
@@ -532,14 +552,14 @@ def _emit_blocks(schema, flat, consumed, ref_index, provider):
             continue
         consumed.add(bname)
         val = flat.get(bname)
-        if not val:
-            continue
         spec = schema["blocks"][bname]
         battrs = (spec.get("schema") or {}).get("attrs") or {}
-        entries = val if isinstance(val, list) else [val]
-        for e in entries:
-            if not isinstance(e, dict):
-                continue
+        entries = [e for e in (val if isinstance(val, list) else [val])
+                   if isinstance(e, dict)]
+        # Missing mandatory blocks still need typed inputs, never fabricated IDs.
+        minimum = spec.get("min_items") or 0
+        entries.extend({} for _ in range(minimum - len(entries)))
+        for index, e in enumerate(entries):
             es = {_camel_to_snake(k): v for k, v in e.items()}
             body = []
             for an in _attr_order(battrs):
@@ -549,11 +569,24 @@ def _emit_blocks(schema, flat, consumed, ref_index, provider):
                 if (an == "id" and not m["req"]) or not (m["req"] or m["opt"]):
                     continue
                 v = es.get(an)
+                protected = (_sensitive_input(an, v, m)
+                             or (bname in ("secrets", "secret", "credentials") and an == "value"))
+                if protected and (v not in (None, "", []) or m["req"]):
+                    var = f"{label}_block_{bname}_{index}_{an}"
+                    variables.append((var, f"{label} {bname}[{index}].{an}",
+                                      _tf_var_type(m.get("type"))))
+                    body.append(f"    {an} = var.{var}")
+                    continue
                 if v is None or v == "" or v == []:
+                    if m["req"]:
+                        var = f"{label}_block_{bname}_{index}_{an}"
+                        desc = f"{label} {bname}[{index}].{an} (required, not present in the export)"
+                        variables.append((var, desc, _tf_var_type(m.get("type"))))
+                        body.append(f"    {an} = var.{var}")
                     continue
                 body.append(f"    {an} = "
                             f"{_emit_attr_value(v, m, ref_index, provider, an, 2)}")
-            if body:
+            if body or index < minimum:
                 out.append(f"  {bname} {{\n" + "\n".join(body) + "\n  }")
     return out
 
@@ -579,7 +612,7 @@ def emit_resource(provider: str, tf_type: str, obj: dict, rtype: str,
             continue
         value = flat.get(name)
         consumed.add(name)
-        secret = meta.get("sensitive") or _SECRET_RE.search(name)
+        secret = _sensitive_input(name, value, meta)
         if secret and (value not in (None, "") or meta["req"]):
             var = f"{label}_{name}"
             variables.append((var, f"{tf_type}.{label} {name}",
@@ -612,7 +645,13 @@ def emit_resource(provider: str, tf_type: str, obj: dict, rtype: str,
         lines.append(f"  {name} = "
                      f"{_emit_attr_value(value, meta, ref_index, provider, name)}")
 
-    lines.extend(_emit_blocks(schema, flat, consumed, ref_index, provider))
+    blocks = _emit_blocks(schema, flat, consumed, ref_index, provider, label, variables)
+    if provider == "okta" and any(block.lstrip().startswith("groups_claim {") for block in blocks):
+        lines.extend([
+            "  # Warning: groups_claim is deprecated. The Okta provider skips it with OAuth 2.0.",
+            "  # This block requires SSWS. Review authorization server claims before migrating.",
+        ])
+    lines.extend(blocks)
     lines.append("}")
 
     dropped = sorted(k for k, v in flat.items()
@@ -650,16 +689,19 @@ _PROVIDER_STUBS = {
 
 
 def _provider_tf(provider: str) -> str:
-    source = load_schema(provider)["provider_source"]
+    schema = load_schema(provider)
+    source = schema["provider_source"]
+    version = schema.get("provider_version")
+    constraint = f'      version = "= {version}"\n' if version else ""
     local = source.split("/")[-1]
     stub = _PROVIDER_STUBS[provider][0]
     return (f'terraform {{\n  required_providers {{\n    {local} = {{\n'
-            f'      source = "{source}"\n    }}\n  }}\n}}\n\n{stub}')
+            f'      source = "{source}"\n{constraint}    }}\n  }}\n}}\n\n{stub}')
 
 
-def _variables_tf(provider: str, extra_vars: list) -> str:
+def _variables_tf(provider: str, extra_vars: list, *, resource_only=False) -> str:
     blocks = []
-    for name, desc, sensitive in _PROVIDER_STUBS[provider][1]:
+    for name, desc, sensitive in ([] if resource_only else _PROVIDER_STUBS[provider][1]):
         s = "\n  sensitive   = true" if sensitive else ""
         blocks.append(f'variable "{name}" {{\n  type        = string\n'
                       f'  description = "{desc}"{s}\n}}')
@@ -682,6 +724,8 @@ def export_object(provider: str, rtype: str, obj: dict) -> dict:
                 "name": display_name(provider, rtype, obj)}
     label = sanitize_label(display_name(provider, rtype, obj))
     hcl, dropped, variables = emit_resource(provider, tf_type, obj, rtype, label)
+    if variables:
+        hcl += "\n\n" + _variables_tf(provider, variables, resource_only=True).rstrip()
     oid = import_id(provider, rtype, tf_type, obj)
     return {"ok": True, "tf_type": tf_type, "label": label, "hcl": hcl,
             "import_block": emit_import(tf_type, label, oid) if oid else None,
@@ -699,9 +743,13 @@ def export_bundle(provider: str, export: dict, selected_rtypes: list,
     labels = _Labels()
     planned, report = [], {"types": {}, "skipped": [], "total": 0}
     for rtype in selected_rtypes:
-        objs = export.get(rtype) or []
-        if isinstance(objs, dict):
-            objs = [objs]  # singletons (auth0 tenant_settings/branding)
+        objs = export.get(rtype)
+        if isinstance(objs, dict) and (
+            objs or (provider == "auth0" and rtype in ("branding", "tenant_settings"))
+        ):
+            objs = [objs]
+        elif not objs:
+            objs = []
         for obj in objs:
             tf_type, reason = tf_resource_for(provider, rtype, obj)
             name = display_name(provider, rtype, obj)

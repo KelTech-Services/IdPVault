@@ -43,15 +43,34 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Compute image tags (version tag is write-once)
+      - name: Compute image tags from the published versions
         id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          v=$(grep -oE 'version="[0-9.]+"' backend/app/main.py | head -1 | cut -d'"' -f2)
-          if [ -n "$v" ] && ! git ls-remote --tags origin "refs/tags/v$v" | grep -q .; then
-            echo "tags=ghcr.io/keltech-services/idpvault:latest,ghcr.io/keltech-services/idpvault:v$v" >> "$GITHUB_OUTPUT"
-          else
-            echo "tags=ghcr.io/keltech-services/idpvault:latest" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          image=ghcr.io/keltech-services/idpvault
+          v=$(grep -oE 'version="[0-9.]+"' backend/app/main.py | cut -d'"' -f2)
+          [[ "$v" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          # A failed lookup is not evidence that a release tag is available.
+          ref=$(git ls-remote --tags origin "refs/tags/v$v")
+          state=$(gh api --paginate --slurp "users/KelTech-Services/packages/container/idpvault/versions?per_page=100" |
+            jq -ser --arg tag "v$v" '
+              if length != 1 then error("Expected one response") else .[0] end |
+              if type != "array" or length == 0 or any(.[]; type != "array") then error("Invalid package list")
+              elif any(.[][]; (.metadata.container.tags | type) != "array") then error("Invalid tag list")
+              elif any(.[][].metadata.container.tags[]; type != "string" or length == 0) then error("Invalid tag")
+              else [.[][].metadata.container.tags[]] |
+                if index("latest") == null then error("Cannot verify current image")
+                elif index($tag) == null then "missing" else "present" end
+              end')
+          [[ "$state" == present || "$state" == missing ]] || exit 1
+          tags="$image:latest"
+          if [[ -z "$ref" && "$state" == missing ]]; then
+            tags="$tags,$image:v$v"
           fi
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v7
         with:
           context: .
@@ -96,10 +115,14 @@ jobs:
       - uses: actions/checkout@v7
       - name: Version, existing-tag check, and notes from CHANGELOG
         id: rel
+        shell: bash
         run: |
-          v=$(grep -oE 'version="[0-9.]+"' backend/app/main.py | head -1 | cut -d'"' -f2)
+          set -euo pipefail
+          v=$(grep -oE 'version="[0-9.]+"' backend/app/main.py | cut -d'"' -f2)
+          [[ "$v" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          if git ls-remote --tags origin "refs/tags/v$v" | grep -q .; then
+          ref=$(git ls-remote --tags origin "refs/tags/v$v")
+          if [[ -n "$ref" ]]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -110,4 +133,4 @@ jobs:
         if: steps.rel.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ steps.rel.outputs.version }}" --title "v${{ steps.rel.outputs.version }}" --notes-file notes.md
+        run: gh release create "v${{ steps.rel.outputs.version }}" --title "v${{ steps.rel.outputs.version }}" --target "$GITHUB_SHA" --notes-file notes.md

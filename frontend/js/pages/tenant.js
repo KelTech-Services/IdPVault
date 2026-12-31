@@ -20,14 +20,28 @@ function mountTenantSettings(t){
   if(f.parentElement !== host){ host.innerHTML = ''; host.appendChild(f); }
   editTenant(t.id);
 }
+let overviewRevision=0;
+function ownsOverview(id,rev){
+  return rev===overviewRevision && id===currentTenantId && location.hash==='#/t/'+id+'/overview';
+}
 async function renderTenantOverview(t){
+  const rev=++overviewRevision;
+  window._ovState=null;
+  _ex=null;
+  for(const id of ['ex_objpanel','ex_detailpanel','t_chartrow','lv_results','t_ov_refreshu'])
+    document.getElementById(id)?.classList.add('hidden');
+  for(const id of ['ex_cats','t_overview_src']){
+    const el=document.getElementById(id); if(el) el.textContent='';
+  }
   const cards = document.getElementById('t_overview_cards');
   if(!cards) return;
   cards.innerHTML = '<div class="card"><div class="sub">Loading…</div></div>';
   document.getElementById('t_overview_body').innerHTML = '';
   let state = null, dash = null;
   try{ state = await api(`/tenants/${t.id}/state/summary`); }catch{}
+  if(!ownsOverview(t.id,rev)) return;
   try{ dash = await api('/dashboard/summary'); }catch{}
+  if(!ownsOverview(t.id,rev)) return;
   window._ovState = state;
   renderTenantOverviewView(t, state, dash);
   openExplorer(t);
@@ -44,8 +58,15 @@ function renderTenantOverviewView(t, state, dash){
   const issues = [];
   if(inactive) issues.push('license paused');
   if(!t.schedule_cron) issues.push('no backup schedule');
-  if(!lastRun) issues.push('no backups yet');
-  else if(lastRun.status !== 'ok') issues.push('last backup ' + lastRun.status);
+  const health=dt?.backup_health;
+  if(!dt || !health || health==='unknown') issues.push('backup health unknown');
+  else if(health==='partial') issues.push('partial backup');
+  else if(health==='overdue') issues.push('backup overdue');
+  else if(health!=='scheduled' && health!=='manual') issues.push('backup '+health);
+  if(state?.coverage_unknown) issues.push('coverage unknown');
+  else if(state?.comparison_excluded?.length || Object.keys(state?.unavailable||{}).length) issues.push('partial comparison');
+  if(dt && !lastRun) issues.push('no backups yet');
+  else if(lastRun && lastRun.status !== 'ok') issues.push('last backup ' + lastRun.status);
   const ok = state && state.available;
   const drift = ok && state.drift ? (state.drift.added + state.drift.removed + state.drift.changed) : null;
   const checked = ok && state.checked_at ? new Date(state.checked_at) : null;
@@ -62,9 +83,9 @@ function renderTenantOverviewView(t, state, dash){
   cards.innerHTML = `
     <div class="stat"><span class="sl">Backup health</span><span class="sv" style="color:${inactive ? 'var(--red)' : issues.length ? 'var(--amber)' : 'var(--green)'}">${inactive ? 'Paused' : issues.length ? 'Attention' : 'Excellent'}</span><span class="ss">${issues.length ? esc(issues.join(' · ')) : 'scheduled and running clean'}</span></div>
     <div class="stat"><span class="sl">Schedule</span><span class="sv">${esc(cronLabel(t.schedule_cron))}</span><span class="ss">keep ${t.retention_keep} snapshots</span></div>
-    <div class="stat"><span class="sl">Last backup</span><span class="sv">${lastRun ? fmtSnapDay(lastRun.ts) : 'never'}</span><span class="ss">${lastRun && lastRun.status !== 'ok' ? '<span class="st-failed">' + esc(lastRun.status) + '</span>' : lastRun ? 'completed ok' : 'run one to get protected'}</span></div>
-    <div class="stat${idSec ? '' : ' last'}" style="cursor:pointer" onclick="location.hash='#/t/${t.id}/changes'" title="Open the Changes page - investigate what changed vs the latest backup"><span class="sl">Unbacked config changes <span class="tipi">ⓘ</span></span><span class="sv" style="color:${drift ? 'var(--amber)' : 'inherit'}">${drift == null ? '-' : drift}</span><span class="ss">${checked ? 'vs latest backup · checked ' + agoTxt : 'awaiting first live check'}</span></div>
-    ${idSec ? `<div class="stat last" style="cursor:pointer" onclick="location.hash='#/t/${t.id}/identity'" title="Open the Users &amp; Access page - users, memberships, and assignments changed since the latest Users &amp; Access backup"><span class="sl">Unbacked Users &amp; Access changes <span class="tipi">ⓘ</span></span><span class="sv" style="color:${idDrift ? 'var(--amber)' : 'inherit'}">${idDrift == null ? '-' : idDrift}</span><span class="ss">${idSub}</span></div>` : ''}
+    <div class="stat"><span class="sl">Last backup</span><span class="sv">${lastRun ? fmtSnapDay(lastRun.ts) : 'never'}</span><span class="ss">${lastRun && lastRun.status !== 'ok' ? '<span class="st-failed">' + esc(lastRun.status) + '</span>' : lastRun ? (health==='partial'?'partial coverage':health==='unknown'?'coverage unknown':'completed') : dt?'run one to get protected':'status unavailable'}</span></div>
+    <a class="stat${idSec && tenantPages(t).some(p=>p.key==='identity') ? '' : ' last'}" style="cursor:pointer" href="#/t/${t.id}/changes" title="Open the Changes page - investigate what changed vs the latest backup"><span class="sl">Configuration differences <span class="tipi">ⓘ</span></span><span class="sv" style="color:${drift ? 'var(--amber)' : 'inherit'}">${drift == null ? '-' : drift}</span><span class="ss">${checked ? 'vs latest backup · checked ' + agoTxt : 'awaiting first live check'}</span></a>
+    ${idSec && tenantPages(t).some(p=>p.key==='identity') ? `<a class="stat last" style="cursor:pointer" href="#/t/${t.id}/identity" title="Open the Users &amp; Access page - users, memberships, and assignments changed since the latest Users &amp; Access backup"><span class="sl">Unbacked Users &amp; Access changes <span class="tipi">ⓘ</span></span><span class="sv" style="color:${idDrift ? 'var(--amber)' : 'inherit'}">${idDrift == null ? '-' : idDrift}</span><span class="ss">${idSub}</span></a>` : ''}
     ${drift && canW && !inactive ? `<span class="actions"><button class="primary" onclick="backupNow(${t.id}, this)">Backup config now</button></span>` : ''}
     ${idDrift && canW && !inactive ? `<span class="actions"><button class="primary ua" onclick="identityBackupNowOv(${t.id}, this)">Backup Users &amp; Access now</button></span>` : ''}`;
   /* Partial-read warning. The IdP refused one or more resource types, so they
@@ -73,25 +94,31 @@ function renderTenantOverviewView(t, state, dash){
      complete when a type was skipped. No new card - the card row stays even. */
   const unav = ok && state.unavailable ? Object.entries(state.unavailable) : [];
   body.innerHTML = (inactive ? '<p class="st-failed" style="font-size:.85rem">License limit reached - backup and restore are paused for this tenant. Manage your license in Administration &gt; License.</p>' : '')
-    + (unav.length ? `<p class="st-unsupported" style="font-size:.85rem">${unav.length} resource type${unav.length > 1 ? 's' : ''} could not be read from this IdP, so ${unav.length > 1 ? 'they are' : 'it is'} not included in backups: ${unav.map(([rt, why]) => `<b>${esc(rt)}</b> (${esc(why)})`).join(', ')}. Everything else is backed up and restored normally.</p>` : '');
+    + (ok && state.coverage_unknown ? '<p role="status">Comparison unavailable. Backup coverage is unknown.</p>' : '')
+    + (ok && state.comparison_excluded?.length ? '<p role="status">Partial comparison. Excluded: '+esc(state.comparison_excluded.join(', '))+'</p>' : '')
+    + (unav.length ? `<p class="st-unsupported" style="font-size:.85rem">${unav.length} resource type${unav.length > 1 ? 's' : ''} could not be read from this IdP, so ${unav.length > 1 ? 'they are' : 'it is'} not included in backups: ${unav.map(([rt, why]) => `<b>${esc(rt)}</b> (${esc(why)})`).join(', ')}. Review provider permissions and capture a new backup.</p>` : '');
 }
 async function overviewRefresh(){
   const btn = document.getElementById('t_ov_refresh');
+  if(btn.disabled) return;
+  const rev=++overviewRevision;
   const t = _tenants.find(x => x.id === currentTenantId); if(!t) return;
   btn.disabled = true; const old = btn.innerHTML; btn.innerHTML = 'Refreshing…';
   try{
     const state = await api(`/tenants/${t.id}/state/refresh`, {method:'POST'});
     const dash = await api('/dashboard/summary').catch(() => null);
+    if(!ownsOverview(t.id,rev)) return;
     window._ovState = state;
     renderTenantOverviewView(t, state, dash);
-    if(_ex && _ex.mode === 'current') await exLoadCats();
-  }catch(e){ toast(e.message, true); }
-  btn.disabled = false; btn.innerHTML = old;
+    if(!_ex || _ex.tenantId!==t.id){openExplorer(t);loadTenantCharts(t);}
+    else if(_ex.mode === 'current') await exLoadCats();
+  }catch(e){ if(ownsOverview(t.id,rev)) toast(e.message, true); }
+  finally { btn.disabled = false; btn.innerHTML = old; }
 }
 const LIC_TIP_TENANT = 'Over your license&#39;s tenant limit - backup &amp; restore paused for this tenant. Add a license in Administration &gt; License';
 const LIC_TIP_IDENTITY = 'Users &amp; Access backup &amp; restore requires a paid license - add one in Administration &gt; License';
 const MSP_TIP = 'Contact your MSP administrator to take this action';
-async function loadTenants(){
+async function loadTenants(strict=false){
   const tb = document.getElementById('tenantbody');
   const isAdmin = me.role === 'admin';
   tb.innerHTML = skelRows(6);
@@ -113,26 +140,27 @@ async function loadTenants(){
       const lockI = inactive ? `disabled title="${LIC_TIP_TENANT}"`
                   : (!identOk ? `disabled title="${LIC_TIP_IDENTITY}"` : '');
       return `<tr>
-      <td>${esc(t.name)}${t.org_name?` <span class="muted" style="font-size:.72rem">· ${esc(t.org_name)}</span>`:''}${inactive?' <span class="muted" style="font-size:.72rem" title="'+LIC_TIP_TENANT+'">(license paused) <span class="tipi">ⓘ</span></span>':''}</td>
+      <td><a class="tenant-link" href="#/t/${encodeURIComponent(t.id)}/overview">${esc(t.name)}</a><small class="tenant-slug">${esc(t.slug)}</small>${t.org_name?` <span class="muted" style="font-size:.72rem">· ${esc(t.org_name)}</span>`:''}${inactive?' <span class="muted" style="font-size:.72rem" title="'+LIC_TIP_TENANT+'">(license paused) <span class="tipi">ⓘ</span></span>':''}</td>
       <td>${provTag(t.provider)}</td>
-      <td class="muted">${esc(t.slug)}</td>
+      <td class="run-cell" data-run="${esc(String(t.id))}">Checking…</td>
       <td class="muted">${esc(cronLabel(t.schedule_cron))}</td>
       <td class="muted">${t.retention_keep}</td>
-      <td style="white-space:nowrap">${canW ? `
+      <td class="ledger-actions">${canW ? `
         <button ${lockT} onclick="backupNow(${t.id}, this)">Backup config now${lockT?' '+TIPI:''}</button>
         <button onclick="location.hash='#/t/${t.id}/settings'">Edit</button>` : isViewer ? `
         <button disabled title="${MSP_TIP}">Backup config now ${TIPI}</button>
         <button disabled title="${MSP_TIP}">Edit ${TIPI}</button>` : ''}
-        <button onclick="location.hash='#/t/${t.id}/backups'">Snapshots</button>
+        <button class="open-history" onclick="location.hash='#/t/${t.id}/backups'">Snapshots</button>
         ${canW ? (t.supports_identity===false ? `<button disabled title="Users &amp; Access backup isn't supported for this provider yet">Users &amp; Access ${TIPI}</button>` : `<button ${lockI} onclick="location.hash='#/t/${t.id}/identity'">Users &amp; Access${lockI?' '+TIPI:''}</button>`) : isViewer ? `<button disabled title="${MSP_TIP}">Users &amp; Access ${TIPI}</button>` : ''}
       </td></tr>`; }).join('');
-  } catch(e){ tb.innerHTML = `<tr><td colspan="6" class="muted">Failed to load: ${esc(e.message)}</td></tr>`; }
+    paintRunStatus();
+  } catch(e){ if(strict===true){_tenants=[];throw e;} tb.innerHTML = `<tr><td colspan="6" class="muted">Failed to load: ${esc(e.message)}</td></tr>`; }
 }
 function editTenant(id){
   const t = _tenants.find(x=>x.id===id); if(!t) return;
   editingId = id;
   document.getElementById('addform').classList.remove('hidden');
-  document.getElementById('formtitle').textContent = `Editing "${t.name}" - slug and provider are fixed; leave token blank to keep the current one.`;
+  document.getElementById('formtitle').textContent = `Editing "${t.name}" - slug and provider are fixed; leave the token blank only if the provider URL stays the same.`;
   document.getElementById('f_name').value = t.name;
   document.getElementById('f_slug').value = t.slug;
   document.getElementById('f_provider').value = t.provider;
@@ -236,8 +264,9 @@ async function saveTenant(){
   if(!body.name || !body.slug || !body.base_url || !body.api_token) return toast('Name, slug, base URL and credentials are required', true);
   try {
     await api('/tenants', {method:'POST', body: JSON.stringify(body)});
-    toast(`Tenant "${body.name}" created - credentials encrypted and stored.`);
-    toggleAdd(); loadTenants(); renderTenantSelector();
+    toggleAdd();
+    await loadTenants(); renderTenantSelector();
+    toast('Connection verified. Run Backup config now and check coverage before relying on this tenant.');
   } catch(e){ toast('Create failed: '+e.message, true); }
 }
 async function backupNow(id, btn){
@@ -254,10 +283,13 @@ async function backupNow(id, btn){
        resource type, say so in the toast AND flag it red. The snapshot row
        carries the durable "partial" badge with the per-type reasons. */
     const un = Object.keys(res.unavailable || {});
-    toast(`Snapshot ${res.timestamp ? fmtSnap(res.timestamp) : ''} complete - ${total} objects across ${Object.keys(c).length} types.`
+    const omitted = (res.comparison_excluded || []).filter(k => !un.includes(k));
+    toast(`Snapshot ${res.timestamp ? fmtSnap(res.timestamp) : ''} saved - ${total} objects across ${Object.keys(c).length} types.`
+      + (res.comparison_unknown ? ' Previous coverage unknown. Changes could not be verified.' : '')
+      + (omitted.length ? ' Not compared: '+omitted.join(', ')+'.' : '')
       + (res.drift ? ' ⚠ Drift detected vs previous snapshot.' : '')
       + (un.length ? ` ⚠ PARTIAL: ${un.length} resource type${un.length>1?'s':''} could not be read and ${un.length>1?'are':'is'} NOT in this backup - ${un.join(', ')}.` : ''),
-      un.length > 0);
+      un.length > 0 || omitted.length > 0 || !!res.comparison_unknown);
     if(snapTenantId === id) showSnaps(id, window._snapSlug);
     loadDashboard();
     const bt = _tenants.find(x => x.id === id);
@@ -372,7 +404,7 @@ function renderIdentityReportHTML(results){
 }
 async function viewRestoreRun(tid, runId){
   const box = document.getElementById('rh_detail');
-  document.getElementById('rhmodal').classList.remove('hidden');
+  showDialog('rhmodal');
   box.innerHTML = '<span class="muted">Loading…</span>';
   try{
     const r = await api(`/tenants/${tid}/restore/runs/${runId}`);
@@ -454,8 +486,7 @@ async function showSnaps(id, slug){
   document.getElementById('ospanel_cfg').classList.remove('hidden');
   window._snapSlug = slug;
   updateSnapButtons();
-  loadRestoreHistory(id);
-  loadBackupsCharts(id);
+  const layout = [loadRestoreHistory(id), loadBackupsCharts(id)];
   const sb = document.getElementById('snapbody');
   sb.innerHTML = skelRows(9);
   try {
@@ -468,6 +499,7 @@ async function showSnaps(id, slug){
     /* Durable "partial" badge: the IdP refused one or more resource types for
        this snapshot, so it is NOT a complete backup. Reasons in the tooltip. */
     const unTag = s => {
+      if (s.coverage_unknown) return ' <span class="tag" role="status">Coverage unknown · cannot compare</span>';
       const u = s.unavailable || {}, k = Object.keys(u);
       if(!k.length) return '';
       const why = k.length + ' resource type' + (k.length > 1 ? 's' : '')
@@ -480,33 +512,36 @@ async function showSnaps(id, slug){
     closeInline();
     sb.innerHTML = snaps.slice().reverse().map(s => s.status === 'failed'
       ? `<tr class="snaprow" data-ts="${s.ts}" data-failed="1">
-        <td><input type="checkbox" tabindex="-1" onchange="selSnap(this)"></td>
+        <td><input type="checkbox" aria-label="Select configuration snapshot ${esc(s.ts)}" onchange="selSnap(this)"></td>
         <td>${fmtSnap(s.ts)}</td><td>${trigTag(s.trigger)}</td>
         <td><span class="tag off">failed</span></td>
         <td colspan="4" class="st-failed" style="font-size:.8rem">${esc(s.error || 'backup failed - no snapshot was written')}</td><td></td></tr>`
-      : `<tr class="snaprow" data-ts="${s.ts}">
-      <td><input type="checkbox" tabindex="-1" onchange="selSnap(this)"></td>
+      : `<tr class="snaprow" data-ts="${s.ts}" data-coverage="${s.coverage_unknown?'unknown':'available'}">
+      <td><input type="checkbox" aria-label="Select configuration snapshot ${esc(s.ts)}" onchange="selSnap(this)"></td>
       <td>${fmtSnap(s.ts)}</td>
       <td>${trigTag(s.trigger)}</td>
       <td><span class="tag ok">ok</span>${unTag(s)}</td>
-      <td>${s.objects || 0}</td>
+      <td>${s.objects ?? 'Unknown'}</td>
       <td class="muted">${fmtBytes(s.size || 0)}</td>
       <td class="muted">${s.db_dump_status === 'failed' ? '<span class="tag" style="background:var(--tag-red-bg);color:var(--red)" title="Full-DR is configured but the database dump FAILED for this snapshot - this snapshot has no dump. Check the Full-DR Postgres URL in the tenant settings.">dump failed</span>' : s.db_dump_size != null ? `${fmtBytes(s.db_dump_size)}${me.role==='admin' ? ` <button class="ghost" style="color:var(--red)" onclick="openFulldr('${s.ts}')" title="Replace the Full-DR database with this snapshot's dump - full credential recovery for self-hosted Authentik. Atomic: any failure rolls back and changes nothing.">Restore DB… ${TIPI}</button>` : ''}` : '-'}</td>
       <td class="chgcell" data-ts="${s.ts}"><span class="muted">…</span></td>
       <td style="text-align:right">${_feat('identity') ? `<button class="ghost" onclick="openTfBundle('${s.ts}')" title="Export this backup as Terraform HCL for the official provider: pick resource types, get a zip with .tf files, secret variables, import blocks and a coverage README">Terraform… ${TIPI}</button> ` : ''}<button onclick="openBrowse('${s.ts}')">Browse</button> ${admin?(_tenants.find(x=>x.id===id)?.active===false?`<button disabled title="${LIC_TIP_TENANT}">Restore… ${TIPI}</button>`:`<button onclick="openRestore('${s.ts}')">Restore…</button>`):''}</td></tr>`).join('');
-    fillSnapChanges(id);
+    layout.push(fillSnapChanges(id));
   } catch(e){ sb.innerHTML = `<tr><td colspan="9" class="muted">Failed: ${esc(e.message)}</td></tr>`; }
+  finally { await Promise.allSettled(layout); }
 }
 async function fillSnapChanges(id){
   for(const el of document.querySelectorAll('#snapbody .chgcell')){
     if(snapTenantId !== id) return;   // navigated away mid-fill
     try{
       const c = await api(`/tenants/${id}/snapshots/${el.dataset.ts}/changes`);
+      if(snapTenantId!==id || el.isConnected===false) return;
       el.innerHTML = c.first ? '<span class="muted">first snapshot</span>'
         : (c.added || c.removed || c.changed)
           ? `<span class="add">+${c.added}</span> <span class="rem">−${c.removed}</span> <span class="chg">~${c.changed}</span>`
-          : '<span class="muted">none</span>';
-    }catch{ el.innerHTML = '<span class="muted">-</span>'; }
+          : c.comparison_excluded?.length ? '' : '<span class="muted">none</span>';
+      if(c.comparison_excluded?.length) el.innerHTML += ' <span class="st-unsupported">Partial: '+esc(c.comparison_excluded.join(', '))+'</span>';
+    }catch{ el.innerHTML = '<span class="muted">unknown</span>'; }
   }
 }
 function updateSnapButtons(){
@@ -517,8 +552,11 @@ function updateSnapButtons(){
     return row && row.dataset.failed;
   });
   const diffBtn = document.getElementById('diffbtn');
-  if(diffBtn){ diffBtn.disabled = n !== 2 || anyFailed;
-    diffBtn.innerHTML = (n === 2 && !anyFailed ? 'Compare selected' : 'Compare (select 2)') + ' ' + TIPI; }
+  const unknown = selectedSnaps.some(ts=>document.querySelector(`#snapbody .snaprow[data-ts="${CSS.escape(String(ts))}"]`)?.dataset.coverage==='unknown');
+  const hint=document.getElementById('compare-note');
+  if(hint) hint.textContent=unknown||anyFailed?'Choose two successful backups with known coverage. Failed or unverified snapshots cannot be compared.':'';
+  if(diffBtn){ diffBtn.disabled = n !== 2 || anyFailed || unknown;
+    diffBtn.innerHTML = (n === 2 && !anyFailed && !unknown ? 'Compare selected' : 'Compare (select 2)') + ' ' + TIPI; }
   const del = document.getElementById('delsnapsbtn');
   if(del){ del.classList.toggle('hidden', me.role !== 'admin' || n === 0);
     del.textContent = `Delete selected (${n})`; }
@@ -539,10 +577,10 @@ function askDelete(msg, fn){
   _delCtx = fn;
   document.getElementById('cdm_msg').textContent = msg;
   document.getElementById('cdm_pw').value = '';
-  document.getElementById('confirmdelmodal').classList.remove('hidden');
+  showDialog('confirmdelmodal');
   document.getElementById('cdm_pw').focus();
 }
-function closeConfirmDel(){ document.getElementById('confirmdelmodal').classList.add('hidden'); _delCtx = null; }
+function closeConfirmDel(){ hideDialog('confirmdelmodal'); _delCtx = null; }
 function confirmDelGo(){
   const pw = v('cdm_pw');
   if(!pw) return toast('Enter your password to confirm the deletion', true);
@@ -586,6 +624,11 @@ function changedFieldList(c){
 const DIFF_TAG = {added:'<span class="tag ok">added</span>', removed:'<span class="tag off">removed</span>', changed:'<span class="tag pending">changed</span>'};
 async function runDiff(){
   const [a,b] = selectedSnaps.slice().sort();
+  const owner = snapTenantId, attempt = window._snapDiffAttempt = {};
+  const current = () => owner === snapTenantId && window._snapDiffAttempt === attempt &&
+    JSON.stringify(selectedSnaps.slice().sort())===JSON.stringify([a,b]);
+  document.getElementById('diffstat').innerHTML = '';
+  window._diffData = null;
   document.getElementById('difflabel').textContent = `${fmtSnap(a)} → ${fmtSnap(b)}`;
   // Compare spans two rows, so it opens immediately under the Snapshots panel
   // rather than below Restore history and Find in backups.
@@ -593,11 +636,13 @@ async function runDiff(){
   mountPanelAfter('diffpanel', document.getElementById('snappanel'))
     || document.getElementById('diffpanel').classList.remove('hidden');
   document.getElementById('difftablewrap').classList.remove('hidden');
-  document.getElementById('diffpanel').scrollIntoView({behavior:'smooth', block:'nearest'});
+  document.getElementById('diffpanel').scrollIntoView({behavior:prefersReducedMotion() ? 'instant' : 'smooth', block:'nearest'});
   const rows = document.getElementById('diffrows');
   rows.innerHTML = skelRows(5);
   try {
-    const d = await api(`/tenants/${snapTenantId}/diff?old=${a}&new=${b}`);
+    const result = await api(`/tenants/${snapTenantId}/diff?old=${a}&new=${b}&with_coverage=true`);
+    if(!current()) return;
+    const d = result.changes;
     window._diffData = d;
     let add=0, rem=0, chg=0; const out=[];
     const mk = (kind, rt, obj, fields, ref) => `<tr data-ref="${ref}">
@@ -613,10 +658,11 @@ async function runDiff(){
     });
     document.getElementById('diffstat').innerHTML = out.length
       ? `<span class="add">+${add} added</span><span class="rem">−${rem} removed</span><span class="chg">~${chg} changed</span>`
-      : '<span class="muted">No differences - configurations are identical.</span>';
+      : '<span class="muted">No differences in compared resources.</span>';
+    if(result.comparison_excluded.length) document.getElementById('diffstat').append(' Not compared: '+result.comparison_excluded.join(', '));
     rows.innerHTML = out.join('');
     if(!out.length) document.getElementById('difftablewrap').classList.add('hidden');
-  } catch(e){ rows.innerHTML = `<tr><td colspan="5" class="muted">Compare failed: ${esc(e.message)}</td></tr>`; }
+  } catch(e){ if(!current()) return; window._diffData=null; rows.innerHTML = `<tr><td colspan="5" class="muted">Compare failed: ${esc(e.message)}</td></tr>`; }
 }
 function diffView(ref){
   const row = Array.from(document.querySelectorAll('#diffrows tr[data-ref]'))
@@ -631,7 +677,7 @@ function diffView(ref){
   const host = jsonRow(row, 5, name, rt.replace(/_/g, ' '));
   if(!host){ return; }
   host.querySelector('.objjson').textContent = JSON.stringify(payload, null, 2);
-  host.scrollIntoView({behavior:'smooth', block:'nearest'});
+  host.scrollIntoView({behavior:prefersReducedMotion() ? 'instant' : 'smooth', block:'nearest'});
 }
 
 async function fillTenantOrg(val){
@@ -653,15 +699,16 @@ function askJustify(msg){
   // warning text plus the justification field. Resolves {note} or null (cancel).
   return new Promise(res => {
     _jmResolve = res;
+    document.getElementById('jm_pass').removeAttribute('aria-invalid');
     document.getElementById('jm_msg').textContent = msg;
     document.getElementById('jm_note').value = '';
     document.getElementById('jm_pass').value = '';
-    document.getElementById('justifymodal').classList.remove('hidden');
+    showDialog('justifymodal');
     setTimeout(() => document.getElementById('jm_note').focus(), 50);
   });
 }
 function jmCancel(){
-  document.getElementById('justifymodal').classList.add('hidden');
+  hideDialog('justifymodal');
   document.getElementById('jm_pass').value = '';
   const r = _jmResolve; _jmResolve = null;
   if(r) r(null);
@@ -669,8 +716,8 @@ function jmCancel(){
 function jmConfirm(){
   const note = document.getElementById('jm_note').value.trim();
   const password = document.getElementById('jm_pass').value;
-  if(!password){ toast('Enter your password - applying a restore requires it', true); document.getElementById('jm_pass').focus(); return; }
-  document.getElementById('justifymodal').classList.add('hidden');
+  if(!password){ document.getElementById('jm_pass').setAttribute('aria-invalid','true'); toast('Enter your password - applying a restore requires it', true); document.getElementById('jm_pass').focus(); return; }
+  hideDialog('justifymodal');
   document.getElementById('jm_pass').value = '';
   const r = _jmResolve; _jmResolve = null;
   if(r) r({note, password});
@@ -679,7 +726,8 @@ async function openRestore(ts, cloneTargetId){
   /* cloneTargetId set = opened from the Clone page: the target is locked to
      that tenant. Without it, this is a plain same-tenant restore - cloning
      has its own page, so no target dropdown to mis-click here. */
-  _restoreCtx = { tenantId: snapTenantId, snap: ts };
+  _restoreCtx = { tenantId: snapTenantId, snap: ts, target: cloneTargetId || snapTenantId, preselect:_restorePreselect };
+  _restorePreselect = null;
   document.getElementById('r_tenant').textContent = window._snapSlug || '';
   document.getElementById('r_snap').textContent = fmtSnap(ts);
   document.getElementById('r_summary').textContent = '';
@@ -690,10 +738,35 @@ async function openRestore(ts, cloneTargetId){
   const sel = document.getElementById('r_target');
   sel.innerHTML = tgt ? `<option value="${tgt.id}" selected>${esc(tgt.name)}${tgt.id===snapTenantId?' (same tenant)':' (CLONE TARGET)'}</option>` : '';
   sel.disabled = true;
-  document.getElementById('restoremodal').classList.remove('hidden');
+  if(!src || !tgt){ _restoreCtx=null; toast('Source or destination unavailable. Refresh tenants.',true); return; }
+  showDialog('restoremodal');
 }
-function closeRestore(){ document.getElementById('restoremodal').classList.add('hidden'); _restoreCtx=null; }
-function renderRestore(res){
+function closeRestore(){ hideDialog('restoremodal'); _restoreCtx=null; }
+function eligibleRestoreChange(it){
+  return ['create','update'].includes(it.action) && it.restorable === true && !it.managed && it.status === 'planned';
+}
+function reviewCounts(res){
+  const changes = res.items.filter(it=>['create','update'].includes(it.action));
+  const eligible = changes.filter(eligibleRestoreChange).length;
+  const summary = res.summary;
+  const actions = new Map();
+  for(const item of res.items){
+    actions.set(item.action, (actions.get(item.action) || 0) + 1);
+  }
+  const reported = Object.entries(summary.actions || {});
+  if(!Number.isSafeInteger(res.restore_run_id) || res.restore_run_id <= 0 ||
+     summary.mode !== 'dry_run' || summary.total !== res.items.length ||
+     summary.eligible !== eligible || reported.length !== actions.size ||
+     reported.some(([action,count])=>count !== actions.get(action))){
+    throw new Error('The changes do not match the review. Reload and run preview again.');
+  }
+  const managed = changes.filter(it=>it.status==='skipped_managed' || (it.managed && it.status==='planned')).length;
+  const unsupported = changes.filter(it=>it.status==='unsupported').length;
+  const skipped = changes.length - eligible - managed - unsupported;
+  return [eligible+' eligible', managed && managed+' provider-managed',
+    unsupported && unsupported+' unsupported', skipped && skipped+' skipped'].filter(Boolean).join(' · ');
+}
+function renderRestore(res, countsText){
   const s = res.summary;
   _restoreItems = res.items;
   const isDry = s.mode==='dry_run';
@@ -702,14 +775,22 @@ function renderRestore(res){
     `<b>${isDry?'Preview':'Applied'}:</b> ${s.total} objects - ` +
     Object.entries(acts).map(([k,v])=>`<span class="act-${k}">${v} ${k}</span>`).join(' · ') +
     (s.mode==='apply' ? ' - ' + Object.entries(sts).map(([k,v])=>`<span class="st-${k}">${v} ${k}</span>`).join(' · ') : '');
-  const hasActionable = res.items.some(it=>(it.action==='create'||it.action==='update') && it.restorable!==false);
+  if(s.comparison_excluded?.length){
+    document.getElementById('r_summary').append(' · Not compared or written: '+s.comparison_excluded.join(', '));
+  }
+  if(isDry){
+    const counts = document.createElement('div');
+    counts.textContent = countsText;
+    document.getElementById('r_summary').append(counts);
+  }
+  const hasActionable = res.items.some(eligibleRestoreChange);
   const selbar = (isDry && hasActionable)
     ? `<div style="margin:8px 0 4px"><button onclick="setAllRestore(true)">Select all</button> <button onclick="setAllRestore(false)">Unselect all</button></div>` : '';
   const head = `<div class="restore-item" style="font-weight:600;border-bottom:1px solid var(--border)"><div></div><div>ACTION</div><div>OBJECT</div><div>STATUS</div></div>`;
   document.getElementById('r_items').innerHTML = selbar + head +
     res.items.map((it,i)=>{
-      const actionable = (it.action==='create'||it.action==='update') && it.restorable!==false;
-      const box = (isDry && actionable) ? `<input type="checkbox" class="r-sel" data-i="${i}" checked onchange="updateRestoreCount()">` : '';
+      const actionable = eligibleRestoreChange(it);
+      const box = (isDry && actionable) ? `<input type="checkbox" class="r-sel" aria-label="Select ${esc(it.resource_type)}: ${esc(it.object_name||it.object_id)}" data-i="${i}" checked onchange="updateRestoreCount()">` : '';
       const fc = it.field_changes||[];
       const chg = fc.length
         ? `<div style="font-size:.78rem;margin-top:3px">` + fc.slice(0,6).map(ch=>
@@ -720,7 +801,7 @@ function renderRestore(res){
       <div>${box}</div>
       <div class="act-${it.action}">${it.action}</div>
       <div>${esc(it.resource_type)} / ${esc(it.object_name||it.object_id||'-')}${chg}</div>
-      <div class="st-${it.status}">${it.status}${it.error?': '+esc(it.error).slice(0,180):''}</div></div>`;
+      <div class="st-${it.status}">${it.status==='skipped_managed'?'Provider-managed':it.status}${it.error?': '+esc(it.error).slice(0,180):''}</div></div>`;
     }).join('');
 }
 function setAllRestore(v){ document.querySelectorAll('#r_items .r-sel').forEach(b=>b.checked=v); updateRestoreCount(); }
@@ -728,50 +809,76 @@ function updateRestoreCount(){
   const boxes=[...document.querySelectorAll('#r_items .r-sel')];
   const n=boxes.filter(b=>b.checked).length;
   const btn=document.getElementById('r_applybtn');
-  if(boxes.length>0){ btn.classList.remove('hidden'); btn.textContent=`Apply restore (${n} change${n===1?'':'s'})`; btn.disabled=(n===0); }
+  if(boxes.length>0 && _restoreCtx?.review){ btn.classList.remove('hidden'); btn.textContent=`Apply restore (${n} change${n===1?'':'s'})`; btn.disabled=(n===0); }
   else btn.classList.add('hidden');
 }
 async function restorePreview(){
+  const ctx = _restoreCtx;
+  if(!ctx || ctx.busy) return;
+  const attempt = ctx.attempt = {};
+  ctx.review = null;
+  _restoreItems = [];
+  document.getElementById('r_items').replaceChildren();
+  document.getElementById('r_applybtn').classList.add('hidden');
   document.getElementById('r_summary').textContent = 'Running preview…';
   try {
     const tgt = parseInt(document.getElementById('r_target').value);
+    if(tgt!==ctx.target) throw new Error('Target changed. Reopen restore.');
     const payload = {snapshot_ts:_restoreCtx.snap}; if(tgt!==_restoreCtx.tenantId) payload.target_tenant_id = tgt;
     const res = await api(`/tenants/${_restoreCtx.tenantId}/restore/preview`, {method:'POST', body: JSON.stringify(payload)});
-    renderRestore(res);
-    if(_restorePreselect){
+    if(ctx!==_restoreCtx || ctx.attempt!==attempt) return;
+    if(!res.restore_run_id) throw new Error('No preview record. Refresh and try again.');
+    renderRestore(res, reviewCounts(res));
+    ctx.review = res.restore_run_id;
+    const requested = ctx.preselect;
+    if(requested){
       // Explorer one-click restore: preselect exactly the requested object
       document.querySelectorAll('#r_items .r-sel').forEach(b => {
         const it = _restoreItems[+b.dataset.i];
-        b.checked = !!it && it.resource_type === _restorePreselect.rt && String(it.object_id) === _restorePreselect.oid;
+        b.checked = !!it && it.resource_type === requested.rt && String(it.source_id || it.object_id) === String(requested.oid);
       });
-      _restorePreselect = null;
+      if(!document.querySelector('#r_items .r-sel:checked')) document.getElementById('r_summary').append(' · No eligible change matched the requested object.');
     }
     updateRestoreCount();
-  } catch(e){ document.getElementById('r_summary').textContent = 'Preview failed: '+e.message; }
+  } catch(e){
+    if(ctx!==_restoreCtx || ctx.attempt!==attempt) return;
+    ctx.review=null;
+    document.getElementById('r_items').replaceChildren();
+    document.getElementById('r_summary').textContent = 'Preview failed: '+e.message;
+  }
 }
 async function restoreApply(){
   const tgt = parseInt(document.getElementById('r_target').value);
-  const promoting = tgt!==_restoreCtx.tenantId;
+  const ctx = _restoreCtx;
+  if(!ctx?.review || ctx.busy || ctx.target!==tgt) return toast('Preview the destination again.',true);
+  const review = ctx.review;
+  const promoting = tgt!==ctx.tenantId;
   const boxes=[...document.querySelectorAll('#r_items .r-sel')];
   const checked=boxes.filter(b=>b.checked);
-  if(boxes.length && checked.length===0){ toast('Select at least one item to restore', true); return; }
-  const partial = boxes.length && checked.length<boxes.length;
-  const j = await askJustify(promoting ? 'PROMOTE: apply this snapshot into a DIFFERENT tenant? This writes objects into that target tenant.' : `Apply this restore? It writes the ${partial?checked.length+' selected':'changed'} object(s) back into the live tenant. This cannot be auto-undone.`);
-  if(!j) return;
-  document.getElementById('r_summary').textContent = 'Applying…';
-  document.getElementById('r_applybtn').disabled = true;
+  if(checked.length===0){ toast('Select at least one item to restore', true); return; }
+  const objects = checked.map(b=>{
+    const it=_restoreItems[+b.dataset.i];
+    return {resource_type:it.resource_type,object_id:it.object_id};
+  });
+  const target = document.getElementById('r_target').selectedOptions[0].textContent;
+  const j = await askJustify((promoting?'Clone':'Restore')+' '+objects.length+' reviewed change(s) to '+target+'? This writes to the target and cannot be automatically undone.');
+  if(!j || ctx!==_restoreCtx || ctx.review!==review || ctx.busy) return;
+  if(Number(document.getElementById('r_target').value)!==tgt ||
+     boxes.some(b=>b.checked!==checked.includes(b))) return toast('Selection changed. Confirm again.',true);
+  ctx.busy=true;
+  ctx.review=null;
+  document.getElementById('r_summary').textContent = 'Checking preview and applying…';
+  document.getElementById('r_applybtn').classList.add('hidden');
+  document.getElementById('r_items').replaceChildren();
   try {
-    const payload = {snapshot_ts:_restoreCtx.snap, password: j.password};
+    const payload = {snapshot_ts:ctx.snap, password:j.password, preview_id:review, selection:{objects}};
     if(j.note) payload.note = j.note;
-    if(tgt!==_restoreCtx.tenantId) payload.target_tenant_id = tgt;
-    if(partial){
-      payload.selection = {objects: checked.map(b=>{const it=_restoreItems[+b.dataset.i]; return {resource_type:it.resource_type, object_id:it.object_id};})};
-    }
+    if(promoting) payload.target_tenant_id = tgt;
     const q = await api(`/tenants/${_restoreCtx.tenantId}/restore/apply`, {method:'POST', body: JSON.stringify(payload)});
     /* Applies run as a background job - immune to proxy timeouts on big
        restores/clones, with live progress here and in the Activity area. */
     const jr = await waitForJob(q.job_id, (jj)=>{
-      if(jj.status !== 'running') return;
+      if(ctx!==_restoreCtx || jj.status !== 'running') return;
       const pct = jobPct(jj);
       document.getElementById('r_summary').textContent = 'Applying… '
         + (pct != null ? pct + '% (' + jj.progress_done + '/' + jj.progress_total + ' objects)'
@@ -780,11 +887,13 @@ async function restoreApply(){
     });
     const out = jr.result || {};
     const full = await api(`/tenants/${tgt}/restore/runs/${out.restore_run_id}`);
+    if(ctx!==_restoreCtx) return;
     renderRestore({summary: full.summary, items: (full.results && full.results.items) || []});
-    toast('Restore applied - see the report below.');
+    toast(full.summary.statuses?.failed ? 'Some changes failed. Review the report.' : 'Restore finished. Review the report.', !!full.summary.statuses?.failed);
     document.getElementById('r_applybtn').classList.add('hidden');
-  } catch(e){ document.getElementById('r_summary').textContent = 'Apply failed: '+e.message; }
-  document.getElementById('r_applybtn').disabled = false;
+  } catch(e){
+    if(ctx===_restoreCtx) document.getElementById('r_summary').textContent = 'Could not confirm completion. Check Activity before retrying. '+e.message;
+  } finally { ctx.busy=false; }
 }
 
 /* ---------- Clone page (v1.2.10): snapshot(s) from one tenant -> another same-provider tenant.
@@ -799,6 +908,7 @@ function _cloneProviders(){
 async function openClonePage(){
   const provs = _cloneProviders();
   const srcSel = document.getElementById('cl_source');
+  for(const id of ['cl_target','cl_snap','cl_idsnap']) document.getElementById(id).onchange=cloneTypeChanged;
   const eligible = _tenants.filter(t => t.active !== false && provs.includes(t.provider));
   srcSel.innerHTML = eligible.map(t => `<option value="${t.id}">${esc(t.name)} (${t.provider})</option>`).join('');
   const uaAllowed = ((me && me.features) || []).includes('identity');
@@ -806,33 +916,38 @@ async function openClonePage(){
   if(!uaAllowed) document.getElementById('cl_do_ua').checked = false;
   await cloneSourceChanged();
 }
+let cloneLoad = 0;
 async function cloneSourceChanged(){
+  const attempt = ++cloneLoad;
   _cloneCtx = null; document.getElementById('cl_result').classList.add('hidden');
   const sid = parseInt(document.getElementById('cl_source').value);
   const src = _tenants.find(x => x.id === sid);
   const tgtSel = document.getElementById('cl_target'), snapSel = document.getElementById('cl_snap'),
         idSel = document.getElementById('cl_idsnap');
+  snapSel.innerHTML=idSel.innerHTML='';
   if(!src){ tgtSel.innerHTML = ''; snapSel.innerHTML = ''; idSel.innerHTML = ''; return; }
   tgtSel.innerHTML = _tenants.filter(t => t.id !== sid && t.provider === src.provider && t.active !== false)
     .map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
-  snapSel.innerHTML = '<option>loading…</option>';
+  snapSel.innerHTML = '<option value="">loading…</option>';
   try{
     const snaps = await api(`/tenants/${sid}/snapshots`);
+    if(attempt!==cloneLoad) return;
     snapSel.innerHTML = snaps.slice().reverse().map((s, i) =>
-      `<option value="${s.ts}"${i===0?' selected':''}>${fmtSnap(s.ts)} (${s.objects} objects)${i===0?' - latest':''}</option>`).join('')
+      `<option value="${s.ts}"${i===0?' selected':''}>${fmtSnap(s.ts)} (${s.objects == null ? 'coverage unknown' : s.objects+' objects'})${i===0?' - latest':''}</option>`).join('')
       || '<option value="">no snapshots - back this tenant up first</option>';
-  }catch(e){ snapSel.innerHTML = '<option value="">failed to load snapshots</option>'; }
+  }catch(e){ if(attempt!==cloneLoad) return; snapSel.innerHTML = '<option value="">failed to load snapshots</option>'; }
   const uaBox = document.getElementById('cl_do_ua');
   if(!document.getElementById('cl_ua_wrap').classList.contains('hidden')){
-    idSel.innerHTML = '<option>loading…</option>';
+    idSel.innerHTML = '<option value="">loading…</option>';
     try{
       const isnaps = (await api(`/tenants/${sid}/identity/snapshots`)).filter(r => r.status === 'ok');
+      if(attempt!==cloneLoad) return;
       idSel.innerHTML = isnaps.map((s, i) =>
         `<option value="${s.ts}"${i===0?' selected':''}>${fmtSnap(s.ts)} (${(s.counts||{}).users||0} users)${i===0?' - latest':''}</option>`).join('')
         || '<option value="">no Users & Access snapshots on the source</option>';
       uaBox.disabled = !isnaps.length;
       if(!isnaps.length) uaBox.checked = false;
-    }catch(e){ idSel.innerHTML = '<option value="">no Users & Access snapshots on the source</option>'; uaBox.disabled = true; uaBox.checked = false; }
+    }catch(e){ if(attempt!==cloneLoad) return; idSel.innerHTML = '<option value="">no Users & Access snapshots on the source</option>'; uaBox.disabled = true; uaBox.checked = false; }
   }
   cloneTypeChanged();
 }
@@ -852,7 +967,7 @@ async function clonePreview(){
   if(!doCfg && !doUa){ toast('Pick what to clone: Config, Users & Access, or both.', true); return; }
   if(doCfg && !ts){ toast('Pick a config snapshot.', true); return; }
   if(doUa && !idts){ toast('Pick a Users & Access snapshot.', true); return; }
-  _cloneCtx = {sid, tgt, doCfg, doUa, ts, idts};
+  const pending = _cloneCtx = {sid, tgt, doCfg, doUa, ts, idts};
   const box = document.getElementById('cl_result');
   const cs = document.getElementById('cl_cfg_sum'), us = document.getElementById('cl_ua_sum');
   box.classList.remove('hidden');
@@ -864,14 +979,25 @@ async function clonePreview(){
     if(doCfg){
       const res = await api(`/tenants/${sid}/restore/preview`, {method:'POST',
         body: JSON.stringify({snapshot_ts: ts, target_tenant_id: tgt})});
+      if(_cloneCtx!==pending) return;
+      pending.counts=reviewCounts(res);
+      pending.review=res.restore_run_id;
+      pending.missing=res.summary.comparison_excluded || [];
+      pending.objects=res.items.filter(eligibleRestoreChange)
+        .map(({resource_type,object_id})=>({resource_type,object_id}));
       const a = res.summary.actions || {};
       cs.innerHTML = `<b>Config:</b> ${res.summary.total} objects - `
         + Object.entries(a).map(([k,v])=>`<span class="act-${k}">${v} ${k}</span>`).join(' · ')
-        + ` <span class="muted">(only create/update are written; nothing is deleted)</span>`;
+        + ` <span class="muted">(only eligible changes are written; nothing is deleted)</span>`;
+    }
+    if(doCfg){
+      cs.append(' · '+pending.counts);
+      if(pending.missing.length) cs.append(' · Not compared or written: '+pending.missing.join(', '));
     }
     if(doUa){
       const p = await api(`/tenants/${sid}/identity/restore/preview`, {method:'POST',
         body: JSON.stringify({snapshot_ts: idts, target_tenant_id: tgt})});
+      if(_cloneCtx!==pending) return;
       const s = p.summary;
       us.innerHTML = `<b>Users &amp; Access:</b> ${s.users.recreate} user(s) to recreate · `
         + `${s.users.identical} identical · ${s.group_memberships_to_add} membership(s) to add · `
@@ -879,8 +1005,11 @@ async function clonePreview(){
         + ((p.manual_steps||[]).length ? '<div class="muted" style="margin-top:4px;font-size:.78rem">'
           + p.manual_steps.map(esc).join('<br>') + '</div>' : '');
     }
-    document.getElementById('cl_applybtn').disabled = false;
+    if(_cloneCtx!==pending) return;
+    pending.ready = !!(doUa || pending.objects?.length);
+    document.getElementById('cl_applybtn').disabled = !pending.ready;
   }catch(e){
+    if(_cloneCtx!==pending) return;
     (doCfg && cs.innerHTML.includes('Running') ? cs : us).innerHTML =
       `<span class="st-failed">Preview failed: ${esc(e.message)}</span>`;
     _cloneCtx = null;
@@ -888,13 +1017,14 @@ async function clonePreview(){
 }
 async function cloneApply(){
   const c = _cloneCtx;
-  if(!c) return;
+  if(!c?.ready) return;
   const srcName = (_tenants.find(x=>x.id===c.sid)||{}).name || c.sid;
   const tgtName = (_tenants.find(x=>x.id===c.tgt)||{}).name || c.tgt;
   const what = c.doCfg && c.doUa ? 'CONFIG + USERS & ACCESS' : c.doCfg ? 'CONFIG' : 'USERS & ACCESS';
   const j = await askJustify(`CLONE ${what}: this WRITES from "${srcName}" INTO "${tgtName}". `
     + `Double-check the direction - the TARGET being written to is "${tgtName}". This cannot be auto-undone.`);
-  if(!j) return;
+  if(!j || c!==_cloneCtx || !c.ready) return;
+  c.ready=false;
   const st = document.getElementById('cl_status');
   document.getElementById('cl_applybtn').disabled = true;
   // "N applied, N failed, N ignored" from a job's stored result summary.
@@ -920,10 +1050,10 @@ async function cloneApply(){
   };
   const parts = [];
   try{
-    if(c.doCfg){
+    if(c.doCfg && c.objects.length){
       st.textContent = 'Applying config…';
       const q = await api(`/tenants/${c.sid}/restore/apply`, {method:'POST',
-        body: JSON.stringify({snapshot_ts: c.ts, target_tenant_id: c.tgt,
+        body: JSON.stringify({snapshot_ts: c.ts, target_tenant_id: c.tgt, preview_id:c.review, selection:{objects:c.objects},
                               password: j.password, note: j.note || undefined})});
       const cj = await waitForJob(q.job_id, (jj)=>{
         if(jj.status!=='running') return;
@@ -968,7 +1098,7 @@ async function openFulldr(ts){
   document.getElementById('fd_skiprescue').checked = false;
   document.getElementById('fd_cancelbtn').textContent = 'Cancel';
   document.getElementById('fd_applybtn').disabled = false;
-  document.getElementById('fulldrmodal').classList.remove('hidden');
+  showDialog('fulldrmodal');
   try{
     const p = await api(`/tenants/${_fdCtx.tenantId}/fulldr/preflight`,
                         {method:'POST', body: JSON.stringify({snapshot_ts: ts})});
@@ -988,7 +1118,7 @@ async function openFulldr(ts){
       `<span class="st-failed">${esc(e.message)}</span>`;
   }
 }
-function closeFulldr(){ document.getElementById('fulldrmodal').classList.add('hidden'); _fdCtx = null; }
+function closeFulldr(){ hideDialog('fulldrmodal'); _fdCtx = null; }
 async function fulldrApply(){
   const c = _fdCtx; if(!c) return;
   if(v('fd_confirm').trim() !== c.slug) return toast('Type the tenant slug exactly as shown to confirm', true);
@@ -1105,51 +1235,96 @@ function jsonRow(row, colspan, name, sub){
 
 /* ---------- snapshot browser ---------- */
 let _browse = null;
-async function openBrowse(ts){
+async function loadBackupView(t,view){
+  const path=location.hash;
+  const same=()=>location.hash===path && currentTenantId===t.id && snapTenantId===t.id &&
+    view?.owner===me?.username && view.hash===path;
+  const saved=view?.browse;
+  await showSnaps(t.id,t.slug);
+  if(!saved || !same())return;
+  const row=Array.from(document.querySelectorAll('#snapbody .snaprow:not([data-failed])')).find(r=>r.dataset.ts===saved.snapshot);
+  const note=text=>{ if(same())document.getElementById('compare-note').textContent=text; };
+  if(!row){ note('The saved snapshot is no longer available. Choose another backup.');return; }
+  const info=await openBrowse(row.dataset.ts,true);
+  if(!info || !same() || info.session!==_browse || !saved.type)return;
+  const index=info.types.findIndex(item=>item.resource_type===saved.type);
+  if(index<0){note('This resource type is no longer available. Choose another type.');return;}
+  document.querySelectorAll('#b_types input')[index].checked=true;
+  document.getElementById('b_search').value=typeof saved.query==='string'?saved.query.slice(0,256):'';
+  info.session.type=saved.type;
+  await browseObjects();
+  if(!same() || info.session!==_browse || info.session.type!==saved.type || !saved.object)return;
+  const selected=Array.from(document.querySelectorAll('#b_objects tr[data-oid]')).find(r=>r.dataset.oid===saved.object);
+  if(selected)await viewObject(selected.dataset.oid);
+  else note('The previously selected object is not in these results.');
+}
+async function openBrowse(ts,restoring=false){
   const p = document.getElementById('browsepanel');
   // Clicking Browse again on the same row closes it.
   if(_browse && _browse.snap === ts && !p.classList.contains('hidden')){
     closeInline(); _browse = null; return;
   }
   closeInline();
-  _browse = { tenantId: snapTenantId, snap: ts, type: null };
+  const session=_browse = { tenantId: snapTenantId, snap: ts, type: null };
   document.getElementById('b_label').textContent = fmtSnap(ts);
   document.getElementById('b_search').value = '';
   document.getElementById('b_objects').innerHTML = '';
   mountPanel('browsepanel', inlineRowHost(ts, 9)) || p.classList.remove('hidden');
-  p.scrollIntoView({behavior:'smooth', block:'nearest'});
+  if(!restoring)p.scrollIntoView({behavior:prefersReducedMotion() ? 'instant' : 'smooth', block:'nearest'});
   try {
     const d = await api(`/tenants/${_browse.tenantId}/snapshots/${ts}/objects`);
+    if(_browse!==session||snapTenantId!==session.tenantId)return;
     document.getElementById('b_types').innerHTML = d.types.map(t=>
       `<label onclick="browseType('${t.resource_type}')"><input type="radio" name="btype"> ${t.resource_type} (${t.count})</label>`).join('');
-  } catch(e){ toast(e.message, true); }
+    return {session,types:d.types};
+  } catch(e){ if(session===_browse)toast(e.message, true); }
 }
 function browseType(rt){ _browse.type = rt; browseObjects(); }
 async function browseObjects(){
   if(!_browse || !_browse.type) return;
   const q = document.getElementById('b_search').value.trim();
   const tb = document.getElementById('b_objects');
+  const session=_browse, revision=session.request=(session.request||0)+1;
+  const current=()=>session===_browse && session.tenantId===snapTenantId && revision===session.request;
   tb.innerHTML = skelRows(3);
   try {
     const d = await api(`/tenants/${_browse.tenantId}/snapshots/${_browse.snap}/objects?resource_type=${encodeURIComponent(_browse.type)}${q?'&q='+encodeURIComponent(q):''}`);
+    if(!current())return;
     if(!d.objects.length){ tb.innerHTML=emptyRow(3, EI.search, 'No matching objects.'); return; }
-    tb.innerHTML = d.objects.map(o=>`<tr class="rowlink" data-oid="${esc(o.object_id)}" onclick="viewObject('${esc(o.object_id)}')">
-      <td data-name>${esc(o.object_name||'-')}</td><td class="idcell" title="${esc(o.object_id)}">${esc(o.object_id)}</td>
+    tb.innerHTML = d.objects.map(o=>`<tr class="rowlink" data-oid="${esc(o.object_id)}" onclick="viewObject(this.dataset.oid)">
+      <td data-name><button type="button" class="object-open">${esc(o.object_name||'View object')}</button></td><td class="idcell" title="${esc(o.object_id)}">${esc(o.object_id)}</td>
       <td class="muted" style="text-align:right;font-size:.78rem">view</td></tr>`).join('');
-  } catch(e){ tb.innerHTML=`<tr><td colspan="3" class="muted">${esc(e.message)}</td></tr>`; }
+  } catch(e){ if(!current())return; tb.innerHTML=`<tr><td colspan="3" class="muted">${esc(e.message)}</td></tr>`; }
 }
+function dismissBrowseDetail(){
+  const trigger=document.querySelector('#b_objects .object-open[aria-expanded="true"]');
+  closeJsonRow();
+  if(trigger){trigger.setAttribute('aria-expanded','false');trigger.focus();}
+}
+document.addEventListener('keydown',event=>{
+  if(document.querySelector('dialog[open]') || !document.querySelector('#browsepanel #objrow')?.getClientRects().length)return;
+  if(event.key==='Escape' && !event.defaultPrevented && document.querySelector('#b_objects .object-open[aria-expanded="true"]')){
+    event.preventDefault(); event.stopPropagation(); dismissBrowseDetail();
+  }
+});
 async function viewObject(oid){
   const row = Array.from(document.querySelectorAll('#b_objects tr[data-oid]'))
                    .find(r => r.dataset.oid === oid);
-  if(jsonRowOpenOn(row)){ closeJsonRow(); return; }   // second click collapses
+  if(jsonRowOpenOn(row)){ dismissBrowseDetail(); return; }   // second click collapses
   const name = (row && row.querySelector('[data-name]') || {}).textContent || oid;
+  document.querySelectorAll('#b_objects .object-open').forEach(b=>b.setAttribute('aria-expanded','false'));
   const host = jsonRow(row, 3, name, `${_browse.type} · ${oid}`);
+  if(host){
+    row.querySelector('.object-open')?.setAttribute('aria-expanded','true');
+    const close=row.nextElementSibling?.querySelector('button[onclick="closeJsonRow()"]');
+    if(close){close.onclick=dismissBrowseDetail;close.focus({preventScroll:true});}
+  }
   if(!host) return;
   try {
     const d = await api(`/tenants/${_browse.tenantId}/snapshots/${_browse.snap}/objects/${encodeURIComponent(_browse.type)}/${encodeURIComponent(oid)}`);
     if(document.getElementById('objrow') !== host) return;   // clicked away
     host.querySelector('.objjson').textContent = JSON.stringify(d.object, null, 2);
-    host.scrollIntoView({behavior:'smooth', block:'nearest'});
+    host.scrollIntoView({behavior:prefersReducedMotion() ? 'instant' : 'smooth', block:'nearest'});
   } catch(e){
     if(document.getElementById('objrow') === host)
       host.querySelector('.objjson').textContent = e.message;
@@ -1159,7 +1334,7 @@ async function viewObject(oid){
 
 /* ---------- identity ---------- */
 let _idCtx = null;
-function openIdentity(id, slug){
+function openIdentity(id, slug, restoring=false){
   const t = _tenants.find(x=>x.id===id);
   _idCtx = {tenantId:id, slug, provider: t ? t.provider : null};
   // Authentik has no direct app assignments; access rides policy bindings, so the
@@ -1167,8 +1342,8 @@ function openIdentity(id, slug){
   const th = document.getElementById('id_asg_th');
   if(th) th.textContent = _idCtx.provider === 'authentik' ? 'Policy bindings' : 'Assignments';
   document.getElementById('idpanel').classList.remove('hidden');
-  document.getElementById('idpanel').scrollIntoView({behavior:'smooth'});
-  loadIdentityEstimate(); loadIdentitySnaps();
+  if(!restoring) document.getElementById('idpanel').scrollIntoView({behavior:prefersReducedMotion() ? 'instant' : 'smooth'});
+  return Promise.allSettled([loadIdentityEstimate(), loadIdentitySnaps()]);
 }
 async function loadIdentityEstimate(){
   try{
@@ -1182,7 +1357,7 @@ let selectedIdSnaps = [];
 async function loadIdentitySnaps(){
   const tb = document.getElementById('id_snaps');
   document.getElementById('ospanel_id').classList.remove('hidden');
-  loadRestoreHistory(_idCtx.tenantId, 'identity');
+  const historyReady = loadRestoreHistory(_idCtx.tenantId, 'identity');
   selectedIdSnaps = []; updateIdSnapButtons();
   tb.innerHTML = skelRows(9);
   try{
@@ -1197,7 +1372,7 @@ async function loadIdentitySnaps(){
       : (c.app_group_assignments||0)+(c.app_user_assignments_direct||0);
     tb.innerHTML = s.map((r, i)=>{
       const c = r.counts||{};
-      const box = `<td><input type="checkbox" class="idsel" data-ts="${r.ts}" tabindex="-1" onchange="selIdSnap(this)"></td>`;
+      const box = `<td><input type="checkbox" class="idsel" data-ts="${r.ts}" aria-label="Select Users and Access snapshot ${esc(r.ts)}" onchange="selIdSnap(this)"></td>`;
       const asg = _idCtx.provider === 'authentik'
         ? (c.app_policy_bindings != null ? c.app_policy_bindings : '-')
         : (c.app_group_assignments||0)+(c.app_user_assignments_direct||0);
@@ -1215,12 +1390,13 @@ async function loadIdentitySnaps(){
         : `<tr>${box}<td>${fmtSnap(r.ts)}</td><td>${c.users||0}</td><td>${c.group_memberships||0}</td><td>${asg}</td><td class="chgcell">${prev ? `<a href="#" onclick="event.preventDefault();identityCompare('${prev.ts}','${r.ts}')" title="Compare with the previous snapshot - see exactly which users, memberships, and assignments changed" style="text-decoration:none">${chgs} <span class="tipi">ⓘ</span></a>` : chgs}</td><td class="muted">${r.duration_ms?Math.round(r.duration_ms/1000)+'s':'-'}</td><td class="muted">${r.api_calls||'-'}</td><td><button onclick="openIdentityRestore('${r.ts}')">Restore…</button></td></tr>`;
     }).join('');
   }catch(e){ tb.innerHTML=`<tr><td colspan="9" class="muted">${esc(e.message)}</td></tr>`; }
+  finally { await historyReady; }
 }
 async function identityCompare(oldTs, newTs){
   document.getElementById('idc_range').textContent = `${fmtSnap(oldTs)} → ${fmtSnap(newTs)}`;
   const box = document.getElementById('idc_body');
   box.innerHTML = '<span class="muted">Comparing…</span>';
-  document.getElementById('idcomparemodal').classList.remove('hidden');
+  showDialog('idcomparemodal');
   try{
     const d = await api(`/tenants/${_idCtx.tenantId}/identity/diff?old=${encodeURIComponent(oldTs)}&new=${encodeURIComponent(newTs)}`);
     const b = d.buckets || {};
@@ -1300,23 +1476,44 @@ async function identityBackupNow(){
 let _irCtx = null;
 const RECREATE_SELECT_MAX = 200;
 const IR_HEAD = `<div class="restore-item" style="font-weight:600;border-bottom:1px solid var(--border)"><div></div><div>ACTION</div><div>OBJECT</div><div>STATUS</div></div>`;
-function openIdentityRestore(ts){
-  _irCtx = { ts, preview: null };
+function identityCurrent(ctx, attempt){
+  return !!ctx && ctx === _irCtx && ctx.attempt === attempt &&
+    ctx.source === _idCtx && ctx.tenantId === _idCtx?.tenantId &&
+    ctx.tenantId === currentTenantId && ctx.route === location.hash &&
+    ctx.owner === me?.username && document.getElementById('idrestoremodal').open;
+}
+function openIdentityRestore(ts, preselect=null){
+  if(!_idCtx || _idCtx.tenantId !== currentTenantId || !ts) return;
+  _irCtx = { ts, preselect, source:_idCtx, tenantId:_idCtx.tenantId, owner:me?.username,
+             route:location.hash, attempt:0, preview:null, applying:false };
+  document.getElementById('ir_previewbtn').disabled = false;
   document.getElementById('ir_tenant').textContent = (_idCtx && _idCtx.slug) || '';
   document.getElementById('ir_snap').textContent = fmtSnap(ts);
   document.getElementById('ir_summary').textContent = '';
   document.getElementById('ir_items').innerHTML = '';
   document.getElementById('ir_applybtn').classList.add('hidden');
-  document.getElementById('idrestoremodal').classList.remove('hidden');
+  showDialog('idrestoremodal');
 }
-function closeIdentityRestore(){ document.getElementById('idrestoremodal').classList.add('hidden'); _irCtx=null; }
+function closeIdentityRestore(){ hideDialog('idrestoremodal'); _irCtx=null; }
 async function identityPreview(){
+  const ctx = _irCtx;
+  if(!identityCurrent(ctx,ctx?.attempt) || ctx.applying) return;
+  const attempt = ++ctx.attempt;
+  ctx.preview = null;
+  document.getElementById('ir_items').replaceChildren();
+  document.getElementById('ir_applybtn').classList.add('hidden');
   document.getElementById('ir_summary').textContent = 'Running preview… (read-only)';
   try{
-    const p = await api(`/tenants/${_idCtx.tenantId}/identity/restore/preview`, {method:'POST', body: JSON.stringify({snapshot_ts:_irCtx.ts})});
-    _irCtx.preview = p;
+    const p = await api(`/tenants/${ctx.tenantId}/identity/restore/preview`, {method:'POST', body: JSON.stringify({snapshot_ts:ctx.ts})});
+    if(!identityCurrent(ctx,attempt)) return;
+    ctx.preview = p;
     renderIdentityRestore(p);
-  }catch(e){ document.getElementById('ir_summary').textContent = 'Preview failed: '+e.message; }
+  }catch(e){
+    if(!identityCurrent(ctx,attempt)) return;
+    ctx.preview = null;
+    document.getElementById('ir_applybtn').classList.add('hidden');
+    document.getElementById('ir_summary').textContent = 'Preview failed: '+e.message;
+  }
 }
 function renderIdentityRestore(p){
   const u = p.summary.users;
@@ -1334,7 +1531,7 @@ function renderIdentityRestore(p){
   const selbar = selectable ? `<div style="margin:8px 0 4px"><button onclick="setAllIdentity(true)">Select all</button> <button onclick="setAllIdentity(false)">Unselect all</button></div>` : '';
   const userRows = selectable
     ? list.map(x=>`<div class="restore-item">
-        <div><input type="checkbox" class="ir-sel" value="${esc(x.key)}" checked onchange="updateIdentityCount()"></div>
+        <div><input type="checkbox" class="ir-sel" aria-label="Recreate user ${esc(x.label||x.key)}" value="${esc(x.key)}" checked onchange="updateIdentityCount()"></div>
         <div class="act-create">recreate</div>
         <div>user / ${esc(x.label||x.key)}${x.email&&x.email!==(x.label||x.key)?` <span class="muted">${esc(x.email)}</span>`:''}</div>
         <div class="st-planned">missing in live</div></div>`).join('')
@@ -1348,7 +1545,7 @@ function renderIdentityRestore(p){
           `<div style="margin-top:2px"><span class="muted">${esc(ch.field)}:</span> <span class="ev-delete">${esc(ch.live)}</span> <span class="muted">→</span> <span class="ev-add">${esc(ch.snap)}</span></div>`).join('')
           || `<span class="muted">- ${esc((x.fields||[]).join(', '))}</span>`;
         return `<div class="restore-item" style="align-items:start">
-        <div><input type="checkbox" class="ir-rev" value="${esc(x.key)}" onchange="updateIdentityCount()"></div>
+        <div><input type="checkbox" class="ir-rev" aria-label="Revert user ${esc(x.label||x.key)}" value="${esc(x.key)}" onchange="updateIdentityCount()"></div>
         <div class="act-update">revert</div>
         <div>user / ${esc(x.label||x.key)}${x.email&&x.email!==(x.label||x.key)?` <span class="muted">${esc(x.email)}</span>`:''}<div style="font-size:.78rem;margin-top:3px">${chg}</div></div>
         <div class="st-planned">profile differs</div></div>`;}).join('')
@@ -1360,19 +1557,22 @@ function renderIdentityRestore(p){
   const extra = (p.manual_steps&&p.manual_steps.length?`<div style="margin-top:10px"><b>Manual steps after restore:</b><ul style="margin:6px 0 0 18px">${p.manual_steps.map(m=>`<li>${esc(m)}</li>`).join('')}</ul></div>`:'')
     + (p.note?`<p class="muted" style="font-size:.8rem;margin-top:8px">${esc(p.note)}</p>`:'');
   document.getElementById('ir_items').innerHTML = selbar + IR_HEAD + userRows + revbar + revRows + agg.join('') + extra;
-  if(window._irPreselect){
+  if(_irCtx.preselect != null){
     const boxes = [...document.querySelectorAll('#ir_items .ir-sel')];
-    if(boxes.length){
-      boxes.forEach(b => b.checked = b.value === window._irPreselect);
-      if(!boxes.some(b => b.checked)) boxes.forEach(b => b.checked = true);
+    boxes.forEach(b => b.checked = b.value === String(_irCtx.preselect));
+    if(!boxes.some(b => b.checked)){
+      _irCtx.preview = null;
+      document.getElementById('ir_items').replaceChildren();
+      document.getElementById('ir_summary').textContent = 'This user is not individually selectable in this preview. Review the snapshot in Users & Access instead.';
+      return;
     }
-    window._irPreselect = null;
   }
   updateIdentityCount();
 }
 function setAllIdentity(v){ document.querySelectorAll('#ir_items .ir-sel').forEach(b=>b.checked=v); updateIdentityCount(); }
 function setAllReverts(v){ document.querySelectorAll('#ir_items .ir-rev').forEach(b=>b.checked=v); updateIdentityCount(); }
 function updateIdentityCount(){
+  if(_irCtx?.applying) return;
   const p = _irCtx && _irCtx.preview; if(!p) return;
   const btn = document.getElementById('ir_applybtn');
   if(!_idApplyable(p)){ btn.classList.add('hidden'); return; }
@@ -1392,7 +1592,8 @@ function _idApplyable(p){
        + (p.summary.app_group_assignments_to_add||0) + (p.summary.app_user_assignments_direct_to_add||0) > 0;
 }
 async function identityApply(){
-  const p = _irCtx && _irCtx.preview; if(!p) return;
+  const ctx = _irCtx, attempt = ctx?.attempt, p = ctx?.preview;
+  if(!p || !identityCurrent(ctx,attempt) || ctx.applying || !_idApplyable(p)) return;
   let selection = null;
   const boxes = [...document.querySelectorAll('#ir_items .ir-sel')];
   const revBoxes = [...document.querySelectorAll('#ir_items .ir-rev')];
@@ -1405,31 +1606,37 @@ async function identityApply(){
   const n = selection ? selection.length : (p.summary.users.recreate||0);
   const revTxt = revertSel ? ` OVERWRITES profile fields on ${revertSel.length} existing user(s) with snapshot values,` : '';
   const j = await askJustify(`APPLY Users & Access restore? This WRITES to the live tenant: recreates ${n} user(s),${revTxt} and re-adds missing memberships/assignments. Recreated users will need password + MFA reset.`);
-  if(!j) return;
+  if(!j || !identityCurrent(ctx,attempt) || ctx.preview !== p || ctx.applying) return;
+  ctx.applying = true;
+  ctx.preview = null;
+  document.getElementById('ir_previewbtn').disabled = true;
   document.getElementById('ir_summary').textContent = 'Restore queued…';
   document.getElementById('ir_applybtn').disabled = true;
   try{
-    const payload = {snapshot_ts:_irCtx.ts, confirm:true, password: j.password};
+    const payload = {snapshot_ts:ctx.ts, confirm:true, password: j.password};
     if(j.note) payload.note = j.note;
     if(selection) payload.selection = selection;
     if(revertSel) payload.revert_selection = revertSel;
-    const q = await api(`/tenants/${_idCtx.tenantId}/identity/restore/apply`, {method:'POST', body: JSON.stringify(payload)});
+    const q = await api(`/tenants/${ctx.tenantId}/identity/restore/apply`, {method:'POST', body: JSON.stringify(payload)});
+    if(!identityCurrent(ctx,attempt)) return;
     const jr = await waitForJob(q.job_id, (jj)=>{
-      if(jj.status === 'running')
+      if(identityCurrent(ctx,attempt) && jj.status === 'running')
         document.getElementById('ir_summary').textContent = 'Applying… '
           + (jj.progress_done ? jj.progress_done + ' API calls' : '') + ' (throttled; may take a while)';
     });
+    if(!identityCurrent(ctx,attempt)) return;
     const r = jr.result || {};
     r.manual_steps = r.manual_steps || [];
-    document.getElementById('ir_summary').innerHTML = `<b>Applied:</b> snapshot ${fmtSnap(_irCtx.ts)}`;
+    document.getElementById('ir_summary').innerHTML = `<b>Applied:</b> snapshot ${fmtSnap(ctx.ts)}`;
     let html = null;
     if(r.restore_run_id){
       // the stored run carries the WHO/WHAT name lists - render from it
       try{
-        const run = await api(`/tenants/${_idCtx.tenantId}/restore/runs/${r.restore_run_id}`);
+        const run = await api(`/tenants/${ctx.tenantId}/restore/runs/${r.restore_run_id}`);
         html = renderIdentityReportHTML(run.results || {});
       }catch{}
     }
+    if(!identityCurrent(ctx,attempt)) return;
     if(html == null){
       const rep = r.summary || {};
       const row = (cat) => { const c=rep[cat]||{};
@@ -1446,11 +1653,17 @@ async function identityApply(){
     document.getElementById('ir_applybtn').classList.add('hidden');
     toast('Users & Access restore applied - see the report.');
     loadIdentitySnaps();
-  }catch(e){ document.getElementById('ir_summary').textContent = 'Apply failed: '+e.message; }
-  document.getElementById('ir_applybtn').disabled = false;
+  }catch(e){
+    if(identityCurrent(ctx,attempt))
+      document.getElementById('ir_summary').textContent = 'Could not confirm completion. Check Activity before retrying. '+e.message;
+  }finally{
+    if(identityCurrent(ctx,attempt)){
+      ctx.applying = false;
+      document.getElementById('ir_applybtn').classList.add('hidden');
+      document.getElementById('ir_previewbtn').disabled = false;
+    }
+  }
 }
-
-
 
 /* ---------- explorer (v1.2 Phase 2) ---------- */
 let _ex = null;
@@ -1472,10 +1685,15 @@ async function openExplorer(t){
   await exLoadCats();
 }
 async function exLoadCats(){
+  if(!_ex || _ex.tenantId!==currentTenantId) return;
+  const owner=_ex, ticket=Symbol();
+  owner.catsTicket=ticket;
+  const active=()=>owner===_ex && owner.catsTicket===ticket && owner.tenantId===currentTenantId;
   const rail = document.getElementById('ex_cats');
   rail.innerHTML = '<div class="empty">Loading…</div>';
   try{
     const d = await api(`/tenants/${_ex.tenantId}/snapshots/${_ex.snap}/explore`);
+    if(!active()) return;
     _ex.mode = d.mode; _ex.isLatest = d.mode === 'snapshot' && d.is_latest; _ex.latest = d.latest;
     const byType = {}; d.categories.forEach(c => byType[c.resource_type] = c);
     if(d.users && _ex.identity) byType['users'] = {resource_type: 'users', count: d.users.count, current_count: d.users.count};
@@ -1510,10 +1728,24 @@ async function exLoadCats(){
     const first = rowsAll.find(b => b.dataset.rt !== 'users') || rowsAll[0];
     if(_ex.cat && byType[_ex.cat]) exOpenCat(_ex.cat);
     else if(first) exOpenCat(first.dataset.rt);
-  }catch(e){ rail.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  }catch(e){ if(!active()) return; rail.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+function exClearDetail(){
+  if(!_ex) return;
+  _ex.detailTicket=null;
+  _ex.detailOid=null;
+  _ex.detailContext=null;
+  const restore=document.getElementById('ex_det_restore');
+  if(restore) {
+    restore.classList.add('hidden');
+    if(restore.dataset) delete restore.dataset.uname;
+  }
 }
 function exOpenCat(rt){
+  exClearDetail();
   _ex.cat = rt; _ex.page = 0;
+  const previousRows=document.querySelector('#ex_objpanel tbody');
+  if(previousRows) previousRows.replaceChildren();
   document.querySelectorAll('#ex_cats .mdrow').forEach(b => b.classList.toggle('active', b.dataset.rt === rt));
   document.getElementById('ex_cat_label').textContent = ovLabel(rt);
   document.getElementById('ex_search').value = '';
@@ -1541,16 +1773,22 @@ function exStatusTag(status){
 }
 const APP_ICON_CATS = {applications: 1, apps: 1, clients: 1};
 async function exLoadObjects(){
+  if(!_ex || _ex.tenantId!==currentTenantId) return;
+  const owner=_ex, ticket=Symbol();
+  owner.objectsTicket=ticket;
+  const active=()=>owner===_ex && owner.objectsTicket===ticket && owner.tenantId===currentTenantId;
   if(!_ex || !_ex.cat) return;
   if(_ex.cat === 'users') return exLoadUsersObjects();
   const icons = !!APP_ICON_CATS[_ex.cat];
   if(icons) await siLoad();
+    if(!active()) return;
   const q = v('ex_search');
   const tb = document.getElementById('ex_objects');
   tb.innerHTML = skelRows(4);
   try{
     const off = (_ex.page || 0) * _ex.pageSize;
     const d = await api(`/tenants/${_ex.tenantId}/snapshots/${_ex.snap}/explore?resource_type=${encodeURIComponent(_ex.cat)}&limit=${_ex.pageSize}&offset=${off}${q?'&q='+encodeURIComponent(q):''}`);
+    if(!active()) return;
     _ex.total = d.total;
     exUpdatePager(d.total, off, d.objects.length);
     const meta = document.getElementById('ex_cat_meta');
@@ -1571,11 +1809,20 @@ async function exLoadObjects(){
       <td title="${esc(o.object_name||'-')}">${icons ? appIconHtml(o.object_name) : ''}${esc(o.object_name||'-')}${o.object_type ? ` <span class="tag" style="background:var(--tag-dim-bg);color:var(--dim)">${esc(o.object_type)}</span>` : ''}</td><td class="idcell" title="${esc(o.object_id)}">${esc(o.object_id)}</td>
       <td>${_ex.isLatest ? '<span class="muted">-</span>' : exStatusTag(o.status)}</td>
       <td class="rowact" style="text-align:right">${_feat('identity') ? (o.tf_ok === false ? `<span title="Not exportable to Terraform: ${esc(o.tf_reason || 'the official provider cannot manage this object')}. It is still backed up." onclick="event.stopPropagation()"><button class="ghost" disabled>Terraform ${TIPI}</button></span> ` : `<button class="ghost" onclick="event.stopPropagation();exTfObject('${esc(o.object_id)}')" title="View this object as a Terraform resource block for the official ${esc(_tenants.find(x=>x.id===_ex.tenantId)?.provider || '')} provider, with an import block to adopt it into state">Terraform ${TIPI}</button> `) : ''}${canW && !inactive && o.status !== 'new' ? `<button class="ghost" onclick="event.stopPropagation();exRestoreObject('${esc(o.object_id)}')" title="Preview restoring this object from this backup (dry-run first, nothing is written until you apply)">Restore… ${TIPI}</button>` : ''}</td></tr>`).join('');
-  }catch(e){ tb.innerHTML = `<tr><td colspan="4" class="muted">${esc(e.message)}</td></tr>`; }
+  }catch(e){ if(!active()) return; tb.innerHTML = `<tr><td colspan="4" class="muted">${esc(e.message)}</td></tr>`; }
 }
 async function exViewObject(oid){
+  if(!_ex || _ex.tenantId!==currentTenantId) return;
+  const owner=_ex, ticket=Symbol();
+  exClearDetail();
+  const category=owner.cat, snapshot=owner.snap, latest=owner.latest, identity=owner.idLatest;
+  owner.detailTicket=ticket;
+  const active=()=>owner===_ex && owner.detailTicket===ticket && owner.tenantId===currentTenantId &&
+    owner.cat===category && owner.snap===snapshot && owner.latest===latest && owner.idLatest===identity;
   try{
     const d = await api(`/tenants/${_ex.tenantId}/snapshots/${_ex.snap}/explore/${encodeURIComponent(_ex.cat)}/${encodeURIComponent(oid)}`);
+    if(!active()) return;
+    owner.detailContext=active;
     document.getElementById('ex_obj_label').textContent = `${ovLabel(_ex.cat)} / ${oid}`;
     _ex.detailOid = oid;
     const rb = document.getElementById('ex_det_restore');
@@ -1593,7 +1840,7 @@ async function exViewObject(oid){
       : (_ex.isLatest ? '' : exStatusTag(d.status));
     document.getElementById('ex_objpanel').classList.add('hidden');
     document.getElementById('ex_detailpanel').classList.remove('hidden');
-  }catch(e){ toast(e.message, true); }
+  }catch(e){ if(!active()) return; toast(e.message, true); }
 }
 function exRestoreObject(oid){
   const snap = _ex.mode === 'current' ? _ex.latest : _ex.snap;
@@ -1604,6 +1851,7 @@ function exRestoreObject(oid){
 }
 /* ---------- v1.2: master-detail overview (left category rail, right object pane) ---------- */
 function exBackToList(){
+  exClearDetail();
   document.getElementById('ex_detailpanel').classList.add('hidden');
   if(_ex && _ex.cat) document.getElementById('ex_objpanel').classList.remove('hidden');
 }
@@ -1675,7 +1923,7 @@ function _chRender(VC, specs, opts, store){
   specs.forEach(([id, spec]) => {
     const el = document.getElementById(id); if(!el) return;
     el.innerHTML = '';
-    try { const ch = new VC(spec, opts(el)); ch.renderSync ? ch.renderSync() : ch.render(); store.push(ch); }
+    try { const ch = new VC(prefersReducedMotion() ? {...spec, animation:false} : spec, opts(el)); ch.renderSync ? ch.renderSync() : ch.render(); store.push(ch); }
     catch(e){ console.warn('chart', id, e); }
   });
 }
@@ -1816,7 +2064,8 @@ function renderIdentityCharts(){
 }
 
 function exRestoreFromDetail(){
-  if(!_ex) return;
+  if(!_ex?.detailContext?.() || document.getElementById('ex_detailpanel').classList.contains('hidden') ||
+     document.getElementById('ex_det_restore').classList.contains('hidden')) return;
   if(_ex.cat === 'users'){
     const rb = document.getElementById('ex_det_restore');
     if(rb && rb.dataset.uname) exRestoreUser(rb.dataset.uname);
@@ -1827,12 +2076,17 @@ function exRestoreFromDetail(){
 
 /* ---------- v1.2: Live State users (lazy live directory vs latest Users & Access backup) ---------- */
 async function exLoadUsersObjects(){
+  if(!_ex || _ex.tenantId!==currentTenantId) return;
+  const owner=_ex, ticket=Symbol();
+  owner.objectsTicket=ticket;
+  const active=()=>owner===_ex && owner.objectsTicket===ticket && owner.tenantId===currentTenantId;
   const q = v('ex_search');
   const tb = document.getElementById('ex_objects');
   tb.innerHTML = skelRows(4);
   try{
     const off = (_ex.page || 0) * _ex.pageSize;
     const d = await api(`/tenants/${_ex.tenantId}/live/users?limit=${_ex.pageSize}&offset=${off}${q ? '&q=' + encodeURIComponent(q) : ''}`);
+    if(!active()) return;
     _ex.idLatest = d.latest_identity_snapshot;
     _ex.total = d.total;
     exUpdatePager(d.total, off, d.objects.length);
@@ -1860,11 +2114,20 @@ async function exLoadUsersObjects(){
       <td class="idcell" title="${esc(o.object_id)}">${esc(o.object_id)}</td>
       <td>${exStatusTag(o.status)}</td>
       <td class="rowact" style="text-align:right">${canW && !inactive && o.status === 'deleted' && d.latest_identity_snapshot ? `<button class="ghost" onclick="event.stopPropagation();exRestoreUser('${esc(o.key)}')" title="Recreate this user from the latest Users &amp; Access backup (additive create-only restore; dry-run preview first)">Restore… ${TIPI}</button>` : ''}</td></tr>`).join('');
-  }catch(e){ tb.innerHTML = `<tr><td colspan="4" class="muted">${esc(e.message)}</td></tr>`; }
+  }catch(e){ if(!active()) return; tb.innerHTML = `<tr><td colspan="4" class="muted">${esc(e.message)}</td></tr>`; }
 }
 async function exViewUser(oid){
+  if(!_ex || _ex.tenantId!==currentTenantId) return;
+  const owner=_ex, ticket=Symbol();
+  exClearDetail();
+  const category=owner.cat, snapshot=owner.snap, latest=owner.latest, identity=owner.idLatest;
+  owner.detailTicket=ticket;
+  const active=()=>owner===_ex && owner.detailTicket===ticket && owner.tenantId===currentTenantId &&
+    owner.cat===category && owner.snap===snapshot && owner.latest===latest && owner.idLatest===identity;
   try{
     const d = await api(`/tenants/${_ex.tenantId}/live/users/${encodeURIComponent(oid)}`);
+    if(!active()) return;
+    owner.detailContext=active;
     _ex.idLatest = d.latest_identity_snapshot;
     document.getElementById('ex_obj_label').textContent = `Users / ${oid}`;
     document.getElementById('ex_col_a').textContent = 'Current (live)';
@@ -1883,37 +2146,40 @@ async function exViewUser(oid){
     }
     document.getElementById('ex_objpanel').classList.add('hidden');
     document.getElementById('ex_detailpanel').classList.remove('hidden');
-  }catch(e){ toast(e.message, true); }
+  }catch(e){ if(!active()) return; toast(e.message, true); }
 }
 function exRestoreUser(key){
   if(!_ex.idLatest) return toast('No Users & Access backup to restore from yet.', true);
   const t = _tenants.find(x => x.id === _ex.tenantId);
   _idCtx = {tenantId: _ex.tenantId, slug: _ex.slug, provider: t ? t.provider : null};
-  window._irPreselect = key;
-  openIdentityRestore(_ex.idLatest);
+  openIdentityRestore(_ex.idLatest, key);
   identityPreview();
 }
 async function overviewRefreshUsers(){
   const btn = document.getElementById('t_ov_refreshu');
-  if(!_ex || !btn) return;
+  if(!_ex || !btn || btn.disabled || _ex.tenantId!==currentTenantId) return;
+  const ctx=_ex, rev=++overviewRevision;
   btn.disabled = true; const old = btn.innerHTML; btn.innerHTML = 'Refreshing…';
   try{
     await api(`/tenants/${_ex.tenantId}/live/users/refresh`, {method:'POST'});
+    if(ctx!==_ex || !ownsOverview(ctx.tenantId,rev)) return;
     if(_ex.cat === 'users') await exLoadObjects();
     else await exLoadCats();
+    if(ctx!==_ex || !ownsOverview(ctx.tenantId,rev)) return;
     const t = _tenants.find(x => x.id === _ex.tenantId);   // the refresh also updated the U&A drift card
     if(t && currentTenantId === t.id && location.hash.endsWith('/overview')){
       const state = await api(`/tenants/${t.id}/state/summary`).catch(() => null);
-      if(state){ window._ovState = state; renderTenantOverviewView(t, state, await api('/dashboard/summary').catch(() => null)); }
+      const dash=await api('/dashboard/summary').catch(()=>null);
+      if(state && ctx===_ex && ownsOverview(t.id,rev)){ window._ovState=state; renderTenantOverviewView(t,state,dash); }
     }
-  }catch(e){ toast(e.message, true); }
-  btn.disabled = false; btn.innerHTML = old;
+  }catch(e){ if(ownsOverview(ctx.tenantId,rev)) toast(e.message, true); }
+  finally { btn.disabled=false; btn.innerHTML=old; }
 }
 
 /* ---------- v1.2 Phase 4: Changes page (timeline compare) ---------- */
 let _chg = null;
-async function openChanges(t){
-  _chg = { tenantId: t.id, slug: t.slug, cat: null, data: null };
+async function openChanges(t,view=null){
+  const ctx = _chg = { tenantId: t.id, slug: t.slug, cat: null, data: null };
   snapTenantId = t.id; window._snapSlug = t.slug;
   const from = document.getElementById('chg_from'), to = document.getElementById('chg_to');
   from.innerHTML = ''; to.innerHTML = '';
@@ -1921,15 +2187,39 @@ async function openChanges(t){
   document.getElementById('chg_stat').innerHTML = '';
   document.getElementById('chg_cats').innerHTML = '';
   try{
-    const snaps = await api(`/tenants/${t.id}/snapshots`);
+    document.getElementById('chg_pager').classList.add('hidden');
+    document.getElementById('chg_pageinfo').textContent='';
+    from.replaceChildren(); to.replaceChildren();
+    const snapshotList = await api(`/tenants/${t.id}/snapshots`);
+    if(ctx!==_chg || snapTenantId!==t.id) return;
+    const snaps=snapshotList.filter(s=>s.status!=='failed' && !s.coverage_unknown);
+    let status=document.getElementById('comparison-coverage');
+    if(!status){
+      status=document.createElement('p'); status.id='comparison-coverage'; status.className='task-note';
+      document.getElementById('chg_stat').before(status);
+    }
+    status.textContent=snaps.length!==snapshotList.length?'Failed backups and snapshots with unknown coverage are not available for comparison.':'';
+    if(!snaps.length){
+      from.replaceChildren(); to.replaceChildren();
+      document.getElementById('chg_stat').textContent='No comparable backups. A successful backup with known coverage is required.';
+      return;
+    }
     if(!snaps.length){ document.getElementById('chg_stat').innerHTML = '<span class="muted">No backups yet - run a backup first, then investigate changes here.</span>'; return; }
     const rev = snaps.slice().reverse();
     const opts = rev.map((s,i)=>`<option value="${s.ts}">${i===0?'Latest backup - ':''}${fmtSnap(s.ts)}</option>`).join('');
     from.innerHTML = opts;
     to.innerHTML = '<option value="current">Current (live from provider)</option>' + opts;
     from.value = rev[0].ts; to.value = 'current';
-    await runChanges();
-  }catch(e){ document.getElementById('chg_stat').innerHTML = `<span class="muted">${esc(e.message)}</span>`; }
+    if(view?.from && view?.to){
+      if(!rev.some(s=>s.ts===view.from) || (view.to!=='current' && !rev.some(s=>s.ts===view.to))){
+        document.getElementById('chg_stat').textContent='A previous backup is no longer available. Choose two points to compare.';
+        from.selectedIndex=-1; to.selectedIndex=-1;
+        return;
+      }
+      from.value=view.from; to.value=view.to;
+    }
+    await runChanges(view);
+  }catch(e){ if(ctx!==_chg || snapTenantId!==t.id) return; document.getElementById('chg_stat').innerHTML = `<span class="muted">${esc(e.message)}</span>`; }
 }
 function chgStep(dir){
   const from = document.getElementById('chg_from');
@@ -1937,29 +2227,49 @@ function chgStep(dir){
   if(i < 0 || i >= from.options.length) return;
   from.selectedIndex = i; runChanges();
 }
-async function runChanges(){
+async function runChanges(view=null){
   if(!_chg) return;
   const a = v('chg_from'), b = v('chg_to');
+  document.getElementById('chg_pager').classList.add('hidden');
+  document.getElementById('chg_pageinfo').textContent='';
   const rows = document.getElementById('chg_rows');
+  const ctx = _chg, attempt = ctx.attempt = {};
+  const current = () => _chg===ctx && ctx.attempt===attempt && ctx.tenantId===snapTenantId &&
+    v('chg_from')===a && v('chg_to')===b;
+  Object.assign(ctx,{data:null,from:null,to:null,excluded:[],cat:null,page:0});
+  document.getElementById('chg_stat').innerHTML = '';
+  document.getElementById('chg_cats').innerHTML = '';
+  if(!a || !b){
+    document.getElementById('chg_stat').textContent='Choose both comparison points.';
+    rows.innerHTML=''; return;
+  }
   if(a === b){
     document.getElementById('chg_stat').innerHTML = '<span class="muted">Same point on both sides - pick two different points.</span>';
     rows.innerHTML = ''; document.getElementById('chg_cats').innerHTML = ''; return;
   }
   rows.innerHTML = skelRows(5);
   try{
-    const d = await api(`/tenants/${_chg.tenantId}/diff?old=${encodeURIComponent(a)}&new=${encodeURIComponent(b)}`);
-    _chg.data = d; _chg.from = a; _chg.to = b; _chg.cat = null; _chg.page = 0;
+    const result = await api(`/tenants/${_chg.tenantId}/diff?old=${encodeURIComponent(a)}&new=${encodeURIComponent(b)}&with_coverage=true`);
+    if(!current()) return;
+    _chg.excluded = result.comparison_excluded;
+    _chg.data = result.changes; _chg.from = a; _chg.to = b; _chg.cat = null; _chg.page = 0;
+    if(view && view.from===a && view.to===b){
+      if(view.cat && Object.hasOwn(result.changes,view.cat)) _chg.cat=view.cat;
+      if(Number.isSafeInteger(view.page) && view.page>0) _chg.page=view.page;
+    }
     renderChanges();
-  }catch(e){ rows.innerHTML = `<tr><td colspan="5" class="muted">Compare failed: ${esc(e.message)}</td></tr>`; }
+  }catch(e){ if(!current()) return; ctx.data=null; rows.innerHTML = `<tr><td colspan="5" class="muted">Compare failed: ${esc(e.message)}</td></tr>`; }
 }
 function renderChanges(){
+  if(!_chg?.data || _chg.tenantId!==snapTenantId) return;
   const d = _chg.data || {};
   const cats = Object.keys(d).filter(rt => (d[rt].added.length + d[rt].removed.length + d[rt].changed.length) > 0).sort();
   let add = 0, rem = 0, chg = 0;
   cats.forEach(rt => { add += d[rt].added.length; rem += d[rt].removed.length; chg += d[rt].changed.length; });
   document.getElementById('chg_stat').innerHTML = cats.length
     ? `<span class="add">+${add} added</span><span class="rem">−${rem} removed</span><span class="chg">~${chg} changed</span>`
-    : '<span class="muted">No differences between these two points.</span>';
+    : '<span class="muted">No differences in compared resources.</span>';
+  if(_chg.excluded?.length) document.getElementById('chg_stat').append(' Not compared: '+_chg.excluded.join(', '));
   const cbox = document.getElementById('chg_cats');
   cbox.innerHTML = cats.length ? `<button class="${!_chg.cat ? 'primary' : ''}" onclick="chgFilter(null)">All</button>` +
     cats.map(rt => {
@@ -1985,7 +2295,8 @@ function renderChanges(){
     x.removed.forEach((o, i) => out.push(mk('removed', rt, o, null, `r:${rt}:${i}`)));
     x.changed.forEach((c, i) => out.push(mk('changed', rt, c.after || c.before, changedFieldList(c), `c:${rt}:${i}`)));
   });
-  const SIZE = 100, page = _chg.page || 0;
+  const SIZE = 100;
+  const page = _chg.page = Math.min(_chg.page || 0, Math.max(0,Math.ceil(out.length/SIZE)-1));
   _chg.rowTotal = out.length;
   const slice = out.slice(page * SIZE, page * SIZE + SIZE);
   document.getElementById('chg_rows').innerHTML = slice.join('') || '<tr><td colspan="5" class="muted">No changes in this category.</td></tr>';
@@ -2019,9 +2330,11 @@ function chgView(ref){
   const host = jsonRow(row, 5, name, ovLabel(rt));
   if(!host) return;
   host.querySelector('.objjson').textContent = JSON.stringify(payload, null, 2);
-  host.scrollIntoView({behavior:'smooth', block:'nearest'});
+  host.scrollIntoView({behavior:prefersReducedMotion() ? 'instant' : 'smooth', block:'nearest'});
 }
 function chgRestore(rt, ref){
+  if(!_chg?.data || _chg.tenantId!==snapTenantId || _chg.from==='current' ||
+     _chg.from!==v('chg_from') || _chg.to!==v('chg_to')) return;
   const i1 = ref.indexOf(':'), i2 = ref.lastIndexOf(':');
   const kind = ref.slice(0, i1), i = +ref.slice(i2 + 1);
   const x = (_chg.data || {})[rt]; if(!x) return;
@@ -2119,10 +2432,10 @@ async function exTfObject(oid){
     if(/^\s*#/m.test(d.hcl))
       notes.push('Commented lines are available fields that are currently blank - kept so every argument is visible. Delete the single # to use one (the line is already aligned); Terraform ignores them as-is, so leaving or removing them is equally fine.');
     document.getElementById('tf_notes').innerHTML = notes.map(n => `<div>- ${n}</div>`).join('');
-    document.getElementById('tfmodal').classList.remove('hidden');
+    showDialog('tfmodal');
   }catch(e){ toast(e.message, true); }
 }
-function closeTf(){ document.getElementById('tfmodal').classList.add('hidden'); }
+function closeTf(){ hideDialog('tfmodal'); }
 function tfCopy(){
   navigator.clipboard.writeText(document.getElementById('tf_hcl').textContent)
     .then(() => toast('Copied'), () => toast('Copy failed', true));
@@ -2142,7 +2455,7 @@ async function openTfBundle(ts){
   box.innerHTML = '<div class="empty">Loading…</div>';
   document.getElementById('tfb_status').textContent = '';
   document.getElementById('tfb_go').disabled = false;
-  document.getElementById('tfbundlemodal').classList.remove('hidden');
+  showDialog('tfbundlemodal');
   try{
     const d = await api(`/tenants/${snapTenantId}/snapshots/${ts}/explore`);
     const cats = d.categories.filter(c => c.count && c.resource_type !== 'blueprints');
@@ -2151,7 +2464,7 @@ async function openTfBundle(ts){
       `<label style="display:block;margin:4px 0"><input type="checkbox" class="tfb_t" value="${esc(c.resource_type)}" checked> ${esc(ovLabel(c.resource_type))} <span class="muted">(${c.count})</span></label>`).join('');
   }catch(e){ box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
-function closeTfBundle(){ document.getElementById('tfbundlemodal').classList.add('hidden'); }
+function closeTfBundle(){ hideDialog('tfbundlemodal'); }
 async function tfBundleGo(){
   const types = [...document.querySelectorAll('.tfb_t:checked')].map(c => c.value);
   if(!types.length) return toast('Select at least one resource type.', true);

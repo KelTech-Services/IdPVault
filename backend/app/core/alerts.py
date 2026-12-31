@@ -126,12 +126,22 @@ def _drift_lines(drift: dict, limit: int = 12) -> list:
 
 
 def alert_backup_completed(tenant_name: str, snapshot_ts: str, total_objects: int,
-                           drift: dict | None = None) -> None:
+                           drift: dict | None = None, *, excluded=None,
+                           unknown=False, first=False) -> None:
     """ONE alert per backup run. Drift is only ever detected during a backup, so
     change details ride in the backup email instead of a second back-to-back one.
     With changes: sent under 'drift_detected' (falls back to 'backup_success' if
     that's the subscribed category). Without: plain 'backup_success'."""
     fields = {"Tenant": tenant_name, "Snapshot": snapshot_ts, "Objects": total_objects}
+    warning = ""
+    if unknown:
+        warning = "Previous snapshot coverage unknown. Changes could not be verified."
+    elif first:
+        warning = "First snapshot. No previous backup to compare."
+    if excluded:
+        warning = (warning + " Not compared: " + ", ".join(sorted(excluded)) + ".").strip()
+    if warning:
+        fields["Comparison"] = warning
     if drift:
         a = sum(len(c.get("added", [])) for c in drift.values())
         r = sum(len(c.get("removed", [])) for c in drift.values())
@@ -145,10 +155,11 @@ def alert_backup_completed(tenant_name: str, snapshot_ts: str, total_objects: in
             enabled = [k for k, v in ALERT_EVENTS.items() if v["default"]]
         category = "drift_detected" if "drift_detected" in enabled else "backup_success"
         send_alert(category, f"Backup complete - changes detected - {tenant_name}",
-                   body, fields)
+                   (warning + "\n\n" if warning else "") + body, fields)
     else:
-        send_alert("backup_success", f"Backup complete - {tenant_name}",
-                   "A backup completed successfully. No changes since the previous snapshot.",
+        status = "Backup saved" if warning else "Backup complete"
+        send_alert("backup_success", f"{status} - {tenant_name}",
+                   warning or "A backup completed successfully. No changes since the previous snapshot.",
                    fields)
 
 

@@ -22,19 +22,21 @@ async function loadDashboard(){
   const el = document.getElementById('statcards'); if(!el) return;
   try {
     const d = await api('/dashboard/summary');
-    _dashData = d;
+    _dashData = d; paintRunStatus();
     const cov = d.coverage, pct = cov.total ? Math.round(cov.ok/cov.total*100) : 0;
-    const covClass = cov.total===0?'':pct===100?'good':pct>=50?'warn':'bad';
+    const covClass = cov.total===0?'':cov.ok===cov.total?'good':pct>=50?'warn':'bad';
+    const unknown = d.tenants.filter(t=>t.unbacked_changes==null).length;
+    const manual = d.tenants.filter(t=>t.backup_health==='manual').length;
     const unbacked = d.tenants.reduce((a,t)=> a + (t.unbacked_changes||0), 0);
     el.innerHTML = `
-      <div class="card ${covClass}"><div class="lbl2">Data coverage</div><div class="big">${cov.total? (pct===100?'Excellent':pct+'%') : '-'}</div><div class="sub">${cov.ok}/${cov.total} tenant(s) backed up on schedule</div></div>
+      <div class="card ${covClass}"><svg class="gauge" aria-hidden="true" viewBox="0 0 84 84"><circle cx="42" cy="42" r="35" pathLength="100"/><circle cx="42" cy="42" r="35" pathLength="100" stroke-dasharray="${cov.total?100*cov.ok/cov.total:0} 100" transform="rotate(-90 42 42)"/></svg><div class="lbl2">Backup coverage</div><meter aria-label="Complete backups" min="0" max="${cov.total||1}" value="${cov.ok}" ${cov.total?'':'hidden'}></meter><div class="big">${cov.total? (cov.ok===cov.total?'100%':Math.min(pct,99)+'%') : '-'}</div><div class="sub">${cov.ok}/${cov.total} complete · ${manual} manual</div></div>
       <div class="card"><div class="lbl2">Tenants</div><div class="big">${d.tenants.length}</div><div class="sub">${d.tenants.map(t=>t.provider).filter((v,i,a)=>a.indexOf(v)===i).join(', ')||'none'}</div></div>
-      <div class="card ${unbacked>0?'warn':''}" style="cursor:pointer" onclick="toggleUnbacked()"><div class="lbl2">Unbacked config changes</div><div class="big">${unbacked===0?'0':unbacked}</div><div class="sub">since last backup · click for breakdown</div></div>
+      <div class="card ${unbacked>0?'warn':''}" style="cursor:pointer" role="button" aria-controls="unbackedpanel" aria-expanded="${!document.getElementById('unbackedpanel').classList.contains('hidden')}" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleUnbacked()}" onclick="toggleUnbacked()"><div class="lbl2">Provider events <span aria-hidden="true">▾</span></div><div class="big">${!d.tenants.length?'Not checked':unknown===d.tenants.length?'Unknown':unknown?unbacked+' known':unbacked}</div><div class="sub">${unknown ? unknown+' unchecked · incomplete' : 'since last backup'} · view details</div></div>
       <div class="card"><div class="lbl2">Storage used <span class="tipi" title="All backups across all tenants - config snapshots, Full-DR database dumps, and Users & Access snapshots">ⓘ</span></div><div class="big">${fmtBytes(d.storage_bytes)}</div><div class="sub">${d.events_7d} change events in 7 days</div></div>`;
     if(!document.getElementById('unbackedpanel').classList.contains('hidden')) renderUnbacked();
     loadCharts();
     loadRenewals();
-  } catch(e){ el.innerHTML = `<div class="card bad"><div class="lbl2">Dashboard</div><div class="sub">${esc(e.message)}</div></div>`; }
+  } catch(e){ _dashData=null; paintRunStatus(); el.innerHTML = `<div class="card bad"><div class="lbl2">Dashboard</div><div class="sub">${esc(e.message)}</div></div>`; }
 }
 let _trends = null, _charts = [];
 function _cssVar(n){ return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
@@ -82,28 +84,51 @@ function renderCharts(){
   specs.forEach(([id, spec])=>{
     const el = document.getElementById(id); if(!el) return;
     el.innerHTML = '';
-    try { const ch = new VC(spec, opts(el)); ch.renderSync ? ch.renderSync() : ch.render(); _charts.push(ch); }
+    try { const ch = new VC(prefersReducedMotion() ? {...spec, animation:false} : spec, opts(el)); ch.renderSync ? ch.renderSync() : ch.render(); _charts.push(ch); }
     catch(e){ console.warn('chart', id, e); }
   });
 }
 function toggleUnbacked(){
   const el = document.getElementById('unbackedpanel');
-  if(!el.classList.contains('hidden')){ el.classList.add('hidden'); return; }
+  const trigger=document.querySelector('[aria-controls="unbackedpanel"]');
+  const opening=el.classList.contains('hidden');
+  trigger?.setAttribute('aria-expanded',String(opening));
+  if(!opening){ el.classList.add('hidden'); trigger?.focus(); return; }
   renderUnbacked(); el.classList.remove('hidden');
 }
 function renderUnbacked(){
   const el = document.getElementById('unbackedpanel');
   const d = _dashData; if(!d) return;
-  const rows = d.tenants.map(t=>{
+  const priority=t=>t.last_run?.status!=='ok'?0:t.unbacked_changes==null?1:t.unbacked_changes>0?2:3;
+  const rows = [...d.tenants].sort((a,b)=>priority(a)-priority(b)).map(t=>{
     const tt = _tenants.find(x=>x.id===t.id);
     const cnt = t.unbacked_changes;
-    const cntCell = cnt==null ? '<span class="muted">n/a <span class="tipi" title="No successful backup yet, or the provider does not report admin events">ⓘ</span></span>' : (cnt>0?`<span class="ev-update"><b>${cnt}</b></span>`:'0');
+    const cntCell = cnt==null ? '<span class="muted">Not checked <span class="tipi" title="No successful backup yet, or the provider does not report admin events">ⓘ</span></span>' : (cnt>0?`<span class="ev-update"><b>${cnt}</b></span>`:'0');
     const lastCell = t.last_run ? `${fmtSnap(t.last_run.ts)}${t.last_run.status!=='ok'?` <span class="st-failed">(${t.last_run.status})</span>`:''}` : '<span class="muted">never</span>';
     const btn = (me && (me.role==='admin' || me.role==='org_admin')) ? `<button ${tt&&tt.active===false?`disabled title="${LIC_TIP_TENANT}"`:''} onclick="backupNow(${t.id}, this)">Backup config now${tt&&tt.active===false?' '+TIPI:''}</button>` : '';
-    return `<tr><td>${esc(t.name)}</td><td>${provTag(t.provider)}</td><td>${cntCell}</td><td class="muted">${lastCell}</td><td>${btn}</td></tr>`;
+    return `<tr><td><a class="tenant-link" href="#/t/${encodeURIComponent(t.id)}/overview">${esc(t.name)}</a></td><td>${provTag(t.provider)}</td><td>${cntCell}</td><td class="muted">${lastCell}</td><td>${btn}</td></tr>`;
   }).join('');
-  el.innerHTML = `<section class="panel"><h2>Unbacked config changes by tenant <span class="spacer"></span><button onclick="document.getElementById('unbackedpanel').classList.add('hidden')">Close</button></h2>
-    <p class="muted" style="font-size:.8rem;margin-bottom:8px">Changes counted from the provider's own event log since the last successful backup. The exact change list comes from the next backup's diff - run a backup to capture them.</p>
-    <table><thead><tr><th>Tenant</th><th>Provider</th><th>Unbacked config changes</th><th>Last backup</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>`;
+  el.innerHTML = `<section class="panel"><h2>Provider events since backup <span class="spacer"></span><button onclick="toggleUnbacked()">Close</button></h2>
+    <p class="muted" style="font-size:.8rem;margin-bottom:8px">Events are not configuration differences. Open a tenant to compare its last provider check with the backup. No recorded events does not mean nothing changed.</p>
+    <table><thead><tr><th>Tenant</th><th>Provider</th><th>Provider events</th><th>Last backup</th><th></th></tr></thead><tbody>${rows}</tbody></table></section>`;
 }
 
+function paintRunStatus(){
+  const rows=new Map((_dashData?.tenants||[]).map(t=>[String(t.id),t]));
+  document.querySelectorAll('#tenantbody [data-run]').forEach(cell=>{
+    const tenant=rows.get(cell.dataset.run);
+    cell.replaceChildren();
+    if(!tenant){cell.textContent='Not checked';return;}
+    const run=tenant.last_run;
+    const health=tenant.backup_health||'unknown';
+    const status=document.createElement('strong'),time=document.createElement('small');
+    status.textContent=run?'Run: '+(run.status==='ok'?'OK':String(run.status||'unknown').replaceAll('_',' ')):'No run yet';
+    status.className='run-label';
+    if(run?.status==='ok' && ['manual','scheduled'].includes(health))status.classList.add('recorded');
+    else if(run)status.classList.add('attention');
+    const detail=document.createElement('small');
+    detail.textContent='Backup health: '+health;
+    time.textContent=run?.ts?fmtSnap(run.ts):'';
+    cell.append(status,time,detail);
+  });
+}

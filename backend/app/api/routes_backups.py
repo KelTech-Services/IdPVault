@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from app.core.security import require_admin, require_tenant_read, require_tenant_write
 
 from app.core import crypto, storage
-from app.core.diff import diff_exports
+from app.core.diff import comparison_exclusions, diff_exports
 from app.models.db import AuditLog, SessionLocal, Tenant
 
 router = APIRouter(tags=["backups"])
@@ -50,15 +50,21 @@ def snapshots(tenant_id: int, request: Request, runs: int = 0) -> list[dict]:
     listed = storage.list_snapshots(slug)
     for ts in listed:
         m = storage.read_manifest(slug, ts) or {}
-        entry = {"ts": ts,
-                 "objects": sum((m.get("counts") or {}).values()),
+        if not isinstance(m, dict):
+            m = {}
+        try:
+            count = sum(storage.manifest_counts(m).values())
+        except storage.CoverageError:
+            count = None
+        entry = {"ts": ts, "coverage_unknown": count is None,
+                 "objects": count,
                  "size": m.get("size_encrypted", 0),
                  "db_dump_size": None,
-                 "db_dump_status": (m.get("db_dump") or {}).get("status"),
+                 "db_dump_status": m["db_dump"].get("status") if isinstance(m.get("db_dump"), dict) else None,
                  # Resource types the IdP refused to hand over for this
                  # snapshot ({type: reason}). Surfaced in the UI so a partial
                  # backup can never look like a complete one.
-                 "unavailable": m.get("unavailable") or {}}
+                 "unavailable": m.get("unavailable") if isinstance(m.get("unavailable"), dict) else {}}
         dump = os.path.join(storage.snapshot_dir(slug, ts), "pgdump.sql.enc")
         if os.path.exists(dump):
             entry["db_dump_size"] = os.path.getsize(dump)
@@ -97,12 +103,19 @@ def snapshot_changes(tenant_id: int, ts: str, request: Request) -> dict:
     if i == 0:
         return {"first": True}
     prev = snaps[i - 1]
-    cached = storage.read_changes_cache(slug, ts)
-    if cached and cached.get("prev") == prev:
-        return cached
-    d = diff_exports(storage.read_snapshot(slug, prev, key),
-                     storage.read_snapshot(slug, ts, key))
-    out = {"prev": prev,
+    try:
+        stamps = [storage.coverage_stamp(slug, stamp) for stamp in (prev, ts)]
+        cached = storage.read_changes_cache(slug, ts)
+        if (cached and cached.get("prev") == prev and cached.get("coverage_version") == 3
+                and cached.get("coverage_stamps") == stamps):
+            return cached
+        before = storage.read_for_diff(slug, prev, key)
+        after = storage.read_for_diff(slug, ts, key)
+    except storage.CoverageError as e:
+        raise HTTPException(409, str(e)) from e
+    d = diff_exports(before, after)
+    out = {"prev": prev, "coverage_version": 3, "coverage_stamps": stamps,
+           "comparison_excluded": sorted(comparison_exclusions(before, after)),
            "added": sum(len(x["added"]) for x in d.values()),
            "removed": sum(len(x["removed"]) for x in d.values()),
            "changed": sum(len(x["changed"]) for x in d.values())}
@@ -172,12 +185,15 @@ def delete_snapshots(tenant_id: int, body: SnapshotDeleteIn, request: Request) -
 def state_summary(tenant_id: int, request: Request) -> dict:
     """Cached live-state summary (counts, drift vs latest snapshot, freshness)."""
     from app.models.db import TenantState
+    from app.core.livestate import summary_current
     with SessionLocal() as db:
         require_tenant_read(request, db, tenant_id)
-        if db.get(Tenant, tenant_id) is None:
+        tenant = db.get(Tenant, tenant_id)
+        if tenant is None:
             raise HTTPException(404, "tenant not found")
         st = db.get(TenantState, tenant_id)
-        if st is None or st.checked_at is None:
+        if (st is None or st.checked_at is None or
+                not summary_current(tenant.slug, st.summary)):
             return {"available": False}
         return {"available": True, "checked_at": st.checked_at.isoformat(),
                 **(st.summary or {})}
@@ -203,7 +219,7 @@ def state_refresh(tenant_id: int, request: Request) -> dict:
 
 
 @router.get("/tenants/{tenant_id}/diff")
-def diff(tenant_id: int, old: str, new: str, request: Request) -> dict:
+def diff(tenant_id: int, old: str, new: str, request: Request, with_coverage: bool = False) -> dict:
     """Compare any two points in time. Either side may be a snapshot timestamp
     or "current" (live provider config via the in-memory live cache)."""
     with SessionLocal() as db:
@@ -217,10 +233,20 @@ def diff(tenant_id: int, old: str, new: str, request: Request) -> dict:
     def _load(ts: str) -> dict:
         if ts == "current":
             from app.core import livestate
-            return livestate.get_live_export(tenant_id)
+            return livestate.get_live_export(tenant_id, for_diff=True)
         try:
-            return storage.read_snapshot(slug, ts, key)
+            return storage.read_for_diff(slug, ts, key)
         except FileNotFoundError:
             raise HTTPException(404, "snapshot not found")
 
-    return diff_exports(_load(old), _load(new))
+    try:
+        before, after = _load(old), _load(new)
+    except storage.CoverageError as e:
+        raise HTTPException(409, str(e)) from e
+    excluded = sorted(comparison_exclusions(before, after))
+    changes = diff_exports(before, after)
+    if with_coverage:
+        return {"changes": changes, "comparison_excluded": excluded}
+    if excluded:
+        raise HTTPException(409, "Partial comparison. Request with_coverage=true for details.")
+    return changes

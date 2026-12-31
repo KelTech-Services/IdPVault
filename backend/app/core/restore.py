@@ -6,6 +6,8 @@ the never-restore set come from the adapter; adapters without push_object land i
 report as unsupported.
 """
 import json
+import hashlib
+from datetime import datetime, timezone, timedelta
 
 from app.core import crypto, storage
 from app.core.diff import normalize
@@ -22,10 +24,10 @@ def _selected(selection: dict | None, rtype: str, oid: str) -> bool:
         return True
     rtypes = selection.get("resource_types")
     objects = selection.get("objects")
-    if objects:
+    if objects is not None:
         return any(o.get("resource_type") == rtype and str(o.get("object_id")) == oid
                    for o in objects)
-    if rtypes:
+    if rtypes is not None:
         return rtype in rtypes
     return True
 
@@ -49,11 +51,14 @@ def build_plan(snap_export: dict, live_export: dict, selection: dict | None,
         # the "update" would overwrite it. Cross-tenant matching is by natural
         # key ONLY.
         from app.providers.base import ProviderAdapter as _Base
-        live_list = live_export.get(rtype, [])
+        live_list = live_export.get(rtype) or []
+        if isinstance(live_list, dict):
+            live_list = [live_list]
         live_by_id = ({_Base.natural_key(adapter, rtype, o): o for o in live_list}
                       if id_match else {})
         live_by_nk = {adapter.natural_key(rtype, o): o for o in live_list}
-        for obj in snap_export.get(rtype, []):
+        objects = snap_export.get(rtype) or []
+        for obj in ([objects] if isinstance(objects, dict) else objects):
             key = adapter.natural_key(rtype, obj)
             if not _selected(selection, rtype, key):
                 continue
@@ -85,13 +90,84 @@ def build_plan(snap_export: dict, live_export: dict, selection: dict | None,
                           "managed": bool(obj.get("managed")),
                           "restorable": not unsupported and reason is None,
                           "reason": reason,
+                          "source_id": _Base.natural_key(adapter, rtype, obj),
                           "_obj": obj, "_live": live})
     return items
 
 
+def _validate_target(adapter, provider, live, snap):
+    if not isinstance(live, dict):
+        raise ValueError("Target returned no readable configuration.")
+    from app.providers.base import ProviderAdapter
+    for rt, rows in live.items():
+        if rt not in snap or rt in adapter.derived_types or rt in adapter.never_restore:
+            continue
+        if provider == "auth0" and rt in ("tenant_settings", "branding"):
+            continue
+        if not isinstance(rows, list):
+            raise ValueError(f"Invalid target collection: {rt}. Preview again after refreshing.")
+        seen, provider_ids = set(), set()
+        for obj in rows:
+            if not isinstance(obj, dict) or not obj:
+                raise ValueError(f"Invalid target record in {rt}. Check provider access.")
+            identity = ProviderAdapter.natural_key(adapter, rt, obj)
+            key = adapter.natural_key(rt, obj)
+            if not identity.strip() or not key or key in seen or identity in provider_ids:
+                raise ValueError(f"Missing or ambiguous target identity in {rt}.")
+            seen.add(key)
+            provider_ids.add(identity)
+
+
+def _review(plan, source_id, target, adapter):
+    """Bind a review to the actual source objects and normalized target state."""
+    entries = {}
+    for item in plan:
+        if (not item["restorable"] or item["managed"]
+                or item["action"] not in ("create", "update")):
+            continue
+        rt, key, live = item["resource_type"], item["object_id"], item["_live"]
+        if not key or key in entries.setdefault(rt, {}):
+            raise ValueError("Missing or ambiguous restore identity. Check the snapshot.")
+        from app.providers.base import ProviderAdapter
+        target_state = None if live is None else [
+            ProviderAdapter.natural_key(adapter, rt, live),
+            normalize(adapter.compare_form(rt, live))]
+        raw = json.dumps([target.provider, target.base_url, item["action"],
+                          item["_obj"], target_state], sort_keys=True, default=str)
+        entries[rt][key] = hashlib.sha256(raw.encode()).hexdigest()
+    return {"source": source_id, "entries": entries}
+
+
+def require_preview(run, actor, source_id, target_id, ts, selection, current=None):
+    stale = "Restore preview expired or changed. Run a new preview."
+    if (not run or run.mode != "dry_run" or run.actor != actor
+            or run.tenant_id != target_id or run.snapshot_ts != ts):
+        raise ValueError(stale)
+    at = run.at if run.at.tzinfo else run.at.replace(tzinfo=timezone.utc)
+    saved = (run.results or {}).get("review") or {}
+    if (saved.get("source") != source_id or
+            not timedelta(0) <= datetime.now(timezone.utc) - at <= timedelta(minutes=15)):
+        raise ValueError(stale)
+    objects = (selection or {}).get("objects")
+    if not objects or selection.get("resource_types"):
+        raise ValueError("Select the specific changes reviewed in the preview.")
+    expected = {}
+    for obj in objects:
+        rt, key = obj.get("resource_type"), obj.get("object_id")
+        if not isinstance(rt, str) or not isinstance(key, str):
+            raise ValueError(stale)
+        value = saved["entries"].get(rt, {}).get(key)
+        if not value or key in expected.setdefault(rt, {}):
+            raise ValueError(stale)
+        expected[rt][key] = value
+    if current is not None and current != {"source": source_id, "entries": expected}:
+        raise ValueError(stale)
+
+
 def run_restore(tenant_id: int, snapshot_ts: str, selection: dict | None,
                 mode: str, actor: str, target_tenant_id: int | None = None,
-                note: str | None = None, job_id: int | None = None) -> dict:
+                note: str | None = None, job_id: int | None = None,
+                preview_id: int | None = None) -> dict:
     """Same-tenant restore, or clone/promote when target_tenant_id points at a
     different tenant of the SAME provider: source snapshot -> target tenant."""
     assert mode in ("dry_run", "apply")
@@ -111,8 +187,11 @@ def run_restore(tenant_id: int, snapshot_ts: str, selection: dict | None,
         adapter = get_adapter(t.provider, t.base_url, creds)
 
         from app.providers.base import split_unavailable
-        snap = storage.read_snapshot(src.slug, snapshot_ts, src_key)
+        snap, source_missing = split_unavailable(storage.read_for_diff(src.slug, snapshot_ts, src_key))
         live, _unavail = split_unavailable(adapter.export())
+        if not isinstance(live, dict) or any(not isinstance(v, (dict, list)) for v in live.values()):
+            raise ValueError("Target returned incomplete collections. Refresh and preview again.")
+        _validate_target(adapter, t.provider, live, snap)
         adapter.begin_restore(snap, live)   # adapters build id-remap state here
         # Clones match by natural key only - see build_plan's id_match note.
         plan = build_plan(snap, live, selection, adapter, id_match=(t.id == src.id))
@@ -120,6 +199,15 @@ def run_restore(tenant_id: int, snapshot_ts: str, selection: dict | None,
         # Real 0-100% progress: the plan tells us exactly how many objects will
         # be written, so the job reports done/total per object instead of a
         # raw API-call count.
+        excluded = sorted(set(source_missing) | set(_unavail) | (set(snap) - set(live)))
+        for item in plan:
+            if item["resource_type"] in excluded:
+                item.update(restorable=False, action="unverified", field_changes=[],
+                            changed_fields=[], reason="Source or target could not be read")
+        review = _review(plan, src.id, t, adapter)
+        if mode == "apply":
+            prior = db.get(RestoreRun, preview_id) if preview_id else None
+            require_preview(prior, actor, src.id, t.id, snapshot_ts, selection, review)
         _prog = None
         if job_id is not None and mode == "apply":
             from app.core.jobs import set_progress as _prog
@@ -137,14 +225,18 @@ def run_restore(tenant_id: int, snapshot_ts: str, selection: dict | None,
                 item["status"] = "skipped" if item.get("reason") else "unsupported"
                 item["error"] = item.pop("reason", None) or f"{item['resource_type']}: not auto-restorable yet"
                 continue
-            if mode == "dry_run":
-                item["status"] = "planned" if item["action"] != "identical" else "skipped"
-                continue
             if item["action"] == "identical":
                 item["status"] = "skipped"
                 continue
             if item["managed"]:
                 item["status"] = "skipped_managed"
+                item["restorable"] = False
+                continue
+            if mode == "dry_run":
+                # Only advertise changes covered by the server-side review.
+                if item["object_id"] not in review["entries"].get(item["resource_type"], {}):
+                    raise ValueError("Change missing from restore review. Run preview again.")
+                item["status"] = "planned"
                 continue
             try:
                 pushed, live_pk = adapter.push_object(item["resource_type"], obj, live_obj)
@@ -163,7 +255,9 @@ def run_restore(tenant_id: int, snapshot_ts: str, selection: dict | None,
                 except Exception:
                     pass   # progress is cosmetic, never fail the restore
 
-        summary: dict = {"mode": mode, "total": len(plan)}
+        summary: dict = {"mode": mode, "total": len(plan), "comparison_excluded": excluded}
+        if mode == "dry_run":
+            summary["eligible"] = sum(len(rows) for rows in review["entries"].values())
         if t.id != src.id:
             summary["promote"] = {"source": src.slug, "target": t.slug}
         for it in plan:
@@ -173,7 +267,7 @@ def run_restore(tenant_id: int, snapshot_ts: str, selection: dict | None,
 
         run = RestoreRun(tenant_id=t.id, snapshot_ts=snapshot_ts, mode=mode, actor=actor,
                          note=(note or "").strip()[:500] or None,
-                         summary=summary, results={"items": plan})
+                         summary=summary, results={"items": plan, **({"review": review} if mode == "dry_run" else {})})
         db.add(run)
         db.add(AuditLog(actor=actor, action=f"restore.{mode}",
                         detail={"tenant": t.slug, "source": src.slug,

@@ -1,11 +1,13 @@
 <!-- SOURCE OF TRUTH: this file is served in-app AND auto-published to docs.idpvault.com by .github/workflows/docs.yml (via docs-site/build.py). Edit here only - there is no wiki mirror to sync (wiki retired 7/21/2026). New docs also get a DOC_TOPICS entry in admin.js and a TOPICS entry in docs-site/build.py. -->
 <h3>What IdPVault does</h3>
-<p>IdPVault takes scheduled, encrypted snapshots of your identity providers (<b>Authentik</b>, <b>Okta</b>, and <b>Auth0</b>), detects configuration changes between snapshots, and can restore configuration (and deleted apps) back into the live tenant. Everything runs on your own infrastructure; nothing is sent to us, ever.</p>
+<p>IdPVault takes scheduled, encrypted snapshots of your identity providers (<b>Authentik</b>, <b>Okta</b>, and <b>Auth0</b>), detects configuration changes between snapshots, and can restore configuration (and deleted apps) back into the live tenant. Snapshots and tenant credentials stay on your infrastructure. Online licensing contacts KelTech as described under Licensing.</p>
 <h3>First run</h3>
 <ol>
-<li>Deploy the container and open the web UI. On a fresh install the <b>setup wizard</b> creates your admin account, with no credentials in config files.</li>
-<li>Add your first tenant: <b>Dashboard → + Add tenant</b> (with one tenant you land directly in its workspace; the all-tenants dashboard appears once you have two or more). Pick the provider first; the form adapts to what that provider needs.</li>
-<li>Click <b>Backup config now</b> to take your first snapshot, then set a schedule (Daily/Weekly/Monthly, run in your org timezone) so backups run themselves.</li>
+<li>Start the stack described in <b>Deployment &amp; proxy</b>. Keep access private until you create the first administrator. With the example port, open <code>http://localhost:8480</code> on the server, or use a trusted HTTPS connection.</li>
+<li>Enter an admin username, choose a unique password of at least eight characters and confirm it. Select <b>Create admin &amp; sign in</b>. Back up the master key before storing credentials.</li>
+<li>Community supports one tenant without a key. For Business or MSP, open <b>Administration → License</b>, enter your key or upload an offline file, then select <b>Install license</b>. Check the plan and tenant limit.</li>
+<li>Select <b>+ Add tenant</b>, choose your provider and enter its URL and credentials. Select <b>Save tenant</b>. With one tenant you land in its workspace; the all-tenants dashboard appears once you have two or more.</li>
+<li>Select <b>Backup config now</b>. Check that the snapshot completed and review any warnings before relying on it. Set a daily, weekly or monthly schedule in your organization’s time zone.</li>
 </ol>
 <h3>Connecting each provider</h3>
 <table><tr><th>Provider</th><th>Credential</th><th>How to get it</th></tr>

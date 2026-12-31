@@ -125,6 +125,8 @@ def _trim(kind, result):
                 "drift": bool(result.get("drift")), "skipped": result.get("skipped"),
                 # {type: reason} for anything the IdP refused - the toast warns
                 # so a partial backup is never reported as a clean one.
+                "comparison_unknown": bool(m.get("comparison_unknown")),
+                "comparison_excluded": m.get("comparison_excluded") or [],
                 "unavailable": m.get("unavailable") or {}}
     if kind == "identity_backup":
         m = result.get("manifest") or {}
@@ -182,7 +184,8 @@ def execute(job_id: int) -> None:
                                  params.get("selection"), "apply",
                                  params.get("actor", "api"),
                                  params.get("target_tenant_id"),
-                                 note=params.get("note"), job_id=job_id)
+                                 note=params.get("note"), job_id=job_id,
+                                 preview_id=params.get("preview_id"))
         elif kind == "fulldr_restore":
             from app.core.fulldr import run_fulldr_restore
             result = run_fulldr_restore(tid, params["snapshot_ts"],

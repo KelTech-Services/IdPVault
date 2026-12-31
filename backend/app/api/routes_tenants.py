@@ -53,6 +53,37 @@ def _validate_db_url(u: str) -> None:
         raise HTTPException(422, _DB_URL_HELP)
 
 
+def _job_specs(tenant, fields):
+    from app.core.jobs import scheduled_config_backup, scheduled_identity_backup
+    from app.core.scheduler import cron_trigger
+    specs = []
+    try:
+        if "schedule_cron" in fields:
+            expr = tenant.schedule_cron
+            specs.append(("backup", scheduled_config_backup, cron_trigger(expr) if expr else None))
+        if {"identity_enabled", "identity_schedule_cron"} & fields:
+            expr = tenant.identity_schedule_cron
+            trigger = cron_trigger(expr) if expr else None
+            specs.append(("identity", scheduled_identity_backup, trigger if tenant.identity_enabled else None))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, "Invalid backup schedule. Check the time and weekday.") from exc
+    return specs
+
+
+def _sync_jobs(tid, specs):
+    from apscheduler.jobstores.base import JobLookupError
+    from app.core.scheduler import scheduler
+    for prefix, runner, trigger in specs:
+        jid = f"{prefix}-{tid}"
+        if trigger is None:
+            try:
+                scheduler.remove_job(jid)
+            except JobLookupError:
+                pass
+        else:
+            scheduler.add_job(runner, trigger, args=[tid], id=jid, replace_existing=True)
+
+
 @router.post("/tenants", dependencies=[Depends(require_admin)])
 def create_tenant(body: TenantIn) -> dict:
     from app.core import license as lic
@@ -65,6 +96,24 @@ def create_tenant(body: TenantIn) -> dict:
                                  "add one in Settings -> License")
     if body.db_url:
         _validate_db_url(body.db_url)
+    # Avoid contacting the provider at capacity. Recheck before insertion.
+    with SessionLocal() as db:
+        if not lic.can_add_tenant(db.query(Tenant).count()):
+            raise HTTPException(402, "tenant limit reached for your license tier - "
+                                     "upgrade in Settings -> License to add more tenants")
+    # Read-only preflight checks the provider's credential endpoint, not
+    # permission for every collection. The first backup reports actual scope.
+    from app.providers import get_adapter
+    url = body.base_url.strip().rstrip("/")
+    token = body.api_token.strip()
+    if not token or not url:
+        raise HTTPException(422, "Base URL and credentials are required.")
+    try:
+        verified = get_adapter(body.provider, url, token).validate_credentials()
+    except Exception:
+        raise HTTPException(422, "Provider check failed. Verify the base URL, network and credentials.") from None
+    if not verified:
+        raise HTTPException(422, "Could not verify provider access. Check credentials and read permissions.")
     data_key = crypto.new_data_key()
     with SessionLocal() as db:
         if not lic.can_add_tenant(db.query(Tenant).count()):
@@ -72,8 +121,8 @@ def create_tenant(body: TenantIn) -> dict:
                                      "upgrade in Settings -> License to add more tenants")
         t = Tenant(
             name=body.name, slug=body.slug, provider=body.provider,
-            base_url=body.base_url,
-            enc_credentials=crypto.encrypt(body.api_token.encode(), data_key),
+            base_url=url,
+            enc_credentials=crypto.encrypt(token.encode(), data_key),
             wrapped_data_key=crypto.wrap_data_key(data_key),
             schedule_cron=body.schedule_cron, retention_keep=body.retention_keep,
             enc_db_url=crypto.encrypt(body.db_url.encode(), data_key) if body.db_url else None,
@@ -83,9 +132,11 @@ def create_tenant(body: TenantIn) -> dict:
             identity_retention_keep=body.identity_retention_keep,
             org_id=body.org_id if lic.has_feature("msp") else None,
         )
+        specs = _job_specs(t, {"schedule_cron", "identity_enabled"})
         db.add(t)
         db.add(AuditLog(action="tenant.create", detail={"slug": body.slug}))
         db.commit()
+        _sync_jobs(t.id, specs)
         return {"id": t.id, "slug": t.slug}
 
 
@@ -164,9 +215,7 @@ class TenantUpdate(BaseModel):
 
 @router.patch("/tenants/{tenant_id}")
 def update_tenant(tenant_id: int, body: TenantUpdate, request: Request) -> dict:
-    from apscheduler.triggers.cron import CronTrigger
     from app.core import license as lic
-    from app.core.scheduler import scheduler, run_backup
     from app.core.security import require_tenant_write
     if body.identity_enabled and not lic.has_feature("identity"):
         raise HTTPException(402, "identity backup requires a paid license - "
@@ -180,6 +229,23 @@ def update_tenant(tenant_id: int, body: TenantUpdate, request: Request) -> dict:
         t = db.get(Tenant, tenant_id)
         if t is None:
             raise HTTPException(404, "tenant not found")
+        if fields.get("base_url") or fields.get("api_token"):
+            url = (fields.get("base_url") or t.base_url).strip().rstrip("/")
+            token = (fields.get("api_token") or "").strip()
+            if not url or (fields.get("api_token") and not token):
+                raise HTTPException(422, "Base URL and credentials are required.")
+            if url != t.base_url.strip().rstrip("/") and not token:
+                raise HTTPException(422, "Enter fresh credentials when changing the provider URL.")
+            if token:
+                from app.providers import get_adapter
+                try:
+                    verified = get_adapter(t.provider, url, token).validate_credentials()
+                except Exception:
+                    raise HTTPException(422, "Provider check failed. Verify the base URL, network and credentials.") from None
+                if not verified:
+                    raise HTTPException(422, "Could not verify provider access. Check credentials and read permissions.")
+                fields["api_token"] = token
+            fields["base_url"] = url
         if "org_id" in fields:
             t.org_id = fields["org_id"] if lic.has_feature("msp") else None
         if "name" in fields and fields["name"]:
@@ -203,33 +269,13 @@ def update_tenant(tenant_id: int, body: TenantUpdate, request: Request) -> dict:
         if "identity_retention_keep" in fields and fields["identity_retention_keep"]:
             t.identity_retention_keep = fields["identity_retention_keep"]
         if "identity_schedule_cron" in fields:
-            from apscheduler.triggers.cron import CronTrigger
-            from app.core.scheduler import scheduler
-            from app.core.identity import run_identity_backup
             t.identity_schedule_cron = fields["identity_schedule_cron"] or None
-            jid = f"identity-{t.id}"
-            if t.identity_enabled and t.identity_schedule_cron:
-                from app.core.scheduler import cron_trigger
-                scheduler.add_job(run_identity_backup, cron_trigger(t.identity_schedule_cron),
-                                  args=[t.id], id=jid, replace_existing=True)
-            else:
-                try:
-                    scheduler.remove_job(jid)
-                except Exception:
-                    pass
         if "schedule_cron" in fields:
             t.schedule_cron = fields["schedule_cron"] or None
-            if t.schedule_cron:
-                from app.core.scheduler import cron_trigger
-                scheduler.add_job(run_backup, cron_trigger(t.schedule_cron),
-                                  args=[t.id], id=f"backup-{t.id}", replace_existing=True)
-            else:
-                try:
-                    scheduler.remove_job(f"backup-{t.id}")
-                except Exception:
-                    pass
+        specs = _job_specs(t, set(fields))
         db.add(AuditLog(action="tenant.update",
                         detail={"slug": t.slug, "fields": [k for k in fields if k != "api_token"],
                                 "token_rotated": bool(fields.get("api_token"))}))
         db.commit()
+        _sync_jobs(t.id, specs)
         return {"id": t.id, "slug": t.slug}
